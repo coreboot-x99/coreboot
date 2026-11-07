@@ -335,6 +335,11 @@ static void pcie_enable_clock_gating(void)
 		pci_or_config8(dev, 0xe8, 1);
 #endif
 
+		/*
+		 * The extra PECR1 bit is part of the client Broadwell PCH
+		 * sequence. Broadwell-EP keeps the PCH on Wellsburg, where no
+		 * equivalent bit is documented, so it takes the Haswell path.
+		 */
 		if (cpu_is_broadwell()) {
 			pci_or_config32(dev, 0x324, (1 << 5) | (1 << 14));
 		} else {
@@ -893,6 +898,14 @@ static const unsigned short pci_device_ids[] = {
 	PCI_DID_INTEL_WPT_LP_PCIE_RP4,
 	PCI_DID_INTEL_WPT_LP_PCIE_RP5,
 	PCI_DID_INTEL_WPT_LP_PCIE_RP6,
+	PCI_DID_INTEL_WBG_PCIE_RP1,
+	PCI_DID_INTEL_WBG_PCIE_RP2,
+	PCI_DID_INTEL_WBG_PCIE_RP3,
+	PCI_DID_INTEL_WBG_PCIE_RP4,
+	PCI_DID_INTEL_WBG_PCIE_RP5,
+	PCI_DID_INTEL_WBG_PCIE_RP6,
+	PCI_DID_INTEL_WBG_PCIE_RP7,
+	PCI_DID_INTEL_WBG_PCIE_RP8,
 	0
 };
 

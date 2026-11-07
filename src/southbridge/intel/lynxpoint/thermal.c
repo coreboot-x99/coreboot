@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include <device/mmio.h>
+#include <device/pci_def.h>
 #include <device/pci_ops.h>
 #include <southbridge/intel/lynxpoint/pch.h>
 #include <types.h>
@@ -39,8 +40,16 @@ void early_thermal_init(void)
 	 * to handle false events during setting up those registers.
 	 */
 
-	/* Step 1: Program CTT */
-	write16p(TBARB_TEMP + 0x10, 0x0154);
+	/* Grantley/Wellsburg additionally programs PCH hot and alert trip points. */
+	const uint16_t pch_did = pci_read_config16(PCH_LPC_DEV, PCI_DEVICE_ID);
+	const bool wellsburg = pch_did >= 0x8d40 && pch_did <= 0x8d5f;
+
+	/* Step 1: Program CTT, PCH hot and alert high trip points */
+	write16p(TBARB_TEMP + 0x10, 0x0154);	/* 120 C */
+	if (wellsburg) {
+		write16p(TBARB_TEMP + 0x60, 0x0122);	/* 95 C */
+		write16p(TBARB_TEMP + 0x14, 0x010e);	/* 85 C */
+	}
 
 	/* Step 2: Clear trip status from TSS and TAS */
 	write8p(TBARB_TEMP + 0x06, 0xff);
@@ -55,6 +64,10 @@ void early_thermal_init(void)
 	 *         then write 0x01 to TSREL, else leave at default.
 	 */
 	write8p(TBARB_TEMP + 0x0a, 0x01);
+
+	/* Step 5: Enable the sensor on Wellsburg so the kernel driver can report. */
+	if (wellsburg)
+		write8p(TBARB_TEMP + 0x08, read8p(TBARB_TEMP + 0x08) | 0x01);
 
 	/* Disable temporary BAR */
 	pci_and_config32(THERMAL_DEV, 0x40, ~1);
