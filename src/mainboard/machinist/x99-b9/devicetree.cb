@@ -2,6 +2,7 @@
 
 chip northbridge/intel/grantley
 	register "start_iio_links" = "true"
+	register "vtd_support" = "true"
 	register "iou0_bifurcation" = "IIO_BIFURCATE_X16"
 	register "iou1_bifurcation" = "IIO_BIFURCATE_X16"
 	register "iou2_bifurcation" = "IIO_BIFURCATE_X4X4"
@@ -37,13 +38,17 @@ chip northbridge/intel/grantley
 			device pci 16.0 on end # MEI 1
 			device pci 1a.0 on end # EHCI 2
 			device pci 1b.0 on end # High Definition Audio
-			device pci 1c.0 on end # PCIe Port 1
-			device pci 1c.7 on end # PCIe Port 8
+			device pci 1c.0 on end # PCIe Port #3
+			device pci 1c.1 on end # PCIe Port #4
+			device pci 1c.2 on end # PCIe Port #5
+			device pci 1c.3 on end # PCIe Port #6
+			device pci 1c.4 on end # PCIe Port #7
+			device pci 1c.5 on end # PCIe Port #8
 			device pci 1d.0 on end # EHCI 1
 			device pci 1f.0 on     # LPC bridge
 				chip superio/common
 					device pnp 2e.0 on # passes SIO base addr to SSDT gen
-						chip superio/nuvoton/nct5539d
+						chip superio/nuvoton/nct6779d
 							device pnp 2e.2 on # UART A
 								io  0x60 = 0x3f8
 								irq 0x70 = 4
@@ -67,6 +72,7 @@ chip northbridge/intel/grantley
 			end
 			device pci 1f.2 on end # SATA Controller (AHCI)
 			device pci 1f.3 on end # SMBus Controller
+			device pci 1f.5 off end # SATA Controller (Legacy)
 		end
 	end
 end
