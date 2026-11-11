@@ -13,6 +13,14 @@
 
 /* MSR_CORE_THREAD_COUNT is package scoped on Xeon E5 v3/v4. */
 #define MSR_CORE_THREAD_COUNT 0x35
+#define GRANTLEY_MSR_LT_CONTROL 0x2e7
+
+void grantley_cpu_finalize(struct device *dev)
+{
+	/* Lock the IIO memory map: write 1, no read-modify-write. */
+	if (!(rdmsr(GRANTLEY_MSR_LT_CONTROL).lo & 1))
+		msr_write(GRANTLEY_MSR_LT_CONTROL, 0x1);
+}
 
 static void grantley_core_init(struct device *cpu)
 {
@@ -29,13 +37,16 @@ static void grantley_core_init(struct device *cpu)
 	/* These common helpers test CPUID and respect locked feature control. */
 	set_vmx_and_lock();
 	configure_dca_cap();
-	set_energy_perf_bias(ENERGY_POLICY_NORMAL);
 	/*
 	 * Clear Turbo Disable so the turbo P-state is advertised in _PSS, as
 	 * Haswell does; the fused ratio limits stay untouched.
 	 */
+#if CONFIG(HAVE_ACPI_TABLES)
 	enable_turbo();
+#endif
 	grantley_configure_cpu_pm();
+	/* EPB is only visible once the PM setup above has enabled it. */
+	set_energy_perf_bias(ENERGY_POLICY_NORMAL);
 	/*
 	 * The uncore banks that reset leaves populated are masked in MCi_CTL and
 	 * carry no timestamp, so they describe no error this CPU could act on.
@@ -112,9 +123,7 @@ struct device_operations grantley_cpu_bus_ops = {
 	.read_resources   = noop_read_resources,
 	.set_resources    = noop_set_resources,
 	.init             = mp_cpu_bus_init,
-#if CONFIG(HAVE_SMI_HANDLER)
 	.final            = grantley_cpu_finalize,
-#endif
 #if CONFIG(HAVE_ACPI_TABLES)
 	.acpi_fill_ssdt   = grantley_cpu_fill_ssdt,
 #endif
