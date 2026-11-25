@@ -14,6 +14,8 @@ struct grantley_cpu_params {
 	int16_t uncore_voltage_offset_mv; /* Uncore / Ring offset: e.g. -50 mV */
 };
 
+void report_cpu_info(void);
+
 void mainboard_cpu_init_params(struct grantley_cpu_params *params);
 void grantley_apply_cpu_overrides(const struct grantley_cpu_params *params);
 void grantley_configure_cpu_pm(void);
