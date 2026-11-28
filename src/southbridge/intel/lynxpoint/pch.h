@@ -58,6 +58,8 @@ void early_usb_init(void);
 unsigned int is_usbr_enabled(void);
 unsigned int physical_port_count(void);
 void common_ehci_hcs_init(void);
+void ehci_hcs_init(pci_devfn_t dev, uintptr_t ehci_bar, bool shared_port_workaround);
+void early_usb_init_wellsburg(void);
 void early_thermal_init(void);
 void early_pch_init_native(bool s3resume);
 void early_pch_init_grantley(void);

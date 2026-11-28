@@ -85,9 +85,14 @@ void early_pch_init_grantley(void)
 	/* Clear only the early W1C status, preserving ME/reset/wake evidence. */
 	write32((void *)(uintptr_t)(CONFIG_FIXED_RCBA_MMIO_BASE + PRSTS), BIT(4));
 
+	/* Stock QD4 also runs the Wellsburg B0 SATA HSIO tables on its Q87. */
 	program_hsio_sata_wbg_b0();
 	if (CONFIG(WELLSBURG_DISABLE_SSATA))
 		ssata_disable();
+
+	const uint16_t pch_did = id >> 16;
+	if (pch_did >= 0x8d40 && pch_did <= 0x8d5f)
+		early_usb_init_wellsburg();
 
 	/* The native path reaches this through early_pch_init_native(). */
 	early_thermal_init();
