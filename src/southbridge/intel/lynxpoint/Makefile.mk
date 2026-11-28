@@ -33,7 +33,7 @@ smm-y += pmutil.c usb_ehci.c usb_xhci.c
 
 bootblock-y += early_pch.c
 romstage-y += early_usb.c me_status.c early_pch.c
-romstage-$(CONFIG_NORTHBRIDGE_INTEL_GRANTLEY) += early_pch_grantley.c thermal.c
+romstage-$(CONFIG_NORTHBRIDGE_INTEL_GRANTLEY) += early_pch_grantley.c early_usb_grantley.c early_usb_hcs.c thermal.c
 romstage-$(CONFIG_NORTHBRIDGE_INTEL_GRANTLEY) += hsio/common.c hsio/wbg_b0.c
 ramstage-$(CONFIG_NORTHBRIDGE_INTEL_GRANTLEY) += dmi.c
 # On Grantley the early ME code only serves the optional ME UMA handoff.

@@ -12,7 +12,8 @@ unsigned int is_usbr_enabled(void)
 	return !!(pci_read_config32(PCH_XHCI_DEV, XHCI_USB3FUS) & BIT(5));
 }
 
-static void ehci_hcs_init(const pci_devfn_t dev, const uintptr_t ehci_bar)
+void ehci_hcs_init(const pci_devfn_t dev, const uintptr_t ehci_bar,
+		   const bool shared_port_workaround)
 {
 	pci_write_config32(dev, PCI_BASE_ADDRESS_0, ehci_bar);
 
@@ -21,14 +22,9 @@ static void ehci_hcs_init(const pci_devfn_t dev, const uintptr_t ehci_bar)
 
 	char *const mem_bar = (char *)ehci_bar;
 
-	/**
-	 * Shared EHCI/XHCI ports w/a.
-	 * This step is required when some of the ports are routed to EHCI
-	 * and other ports are routed XHCI at the same time.
-	 *
-	 * FIXME: Under which conditions should this be done?
-	 */
-	pci_and_config16(dev, 0x78, ~0x03);
+	/* Shared EHCI/XHCI ports workaround for the native routing flow. */
+	if (shared_port_workaround)
+		pci_and_config16(dev, 0x78, ~0x03);
 
 	/* Skip reset if usbdebug is enabled */
 	if (!CONFIG(USBDEBUG_IN_PRE_RAM))
@@ -55,9 +51,9 @@ void common_ehci_hcs_init(void)
 {
 	const bool is_lp = CONFIG(INTEL_LYNXPOINT_LP);
 
-	ehci_hcs_init(PCH_EHCI1_DEV, PCH_EHCI1_TEMP_BAR0);
+	ehci_hcs_init(PCH_EHCI1_DEV, PCH_EHCI1_TEMP_BAR0, true);
 	if (!is_lp)
-		ehci_hcs_init(PCH_EHCI2_DEV, PCH_EHCI2_TEMP_BAR0);
+		ehci_hcs_init(PCH_EHCI2_DEV, PCH_EHCI2_TEMP_BAR0, true);
 
 	pch_iobp_update(0xe5007f04, 0, 0x00004481);
 

@@ -89,6 +89,10 @@ void early_pch_init_grantley(void)
 	if (CONFIG(WELLSBURG_DISABLE_SSATA))
 		ssata_disable();
 
+	const uint16_t pch_did = id >> 16;
+	if (pch_did >= 0x8d40 && pch_did <= 0x8d5f)
+		early_usb_init_wellsburg();
+
 	/* The native path reaches this through early_pch_init_native(). */
 	early_thermal_init();
 }
