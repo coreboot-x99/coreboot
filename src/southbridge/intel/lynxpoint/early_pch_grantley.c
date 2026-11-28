@@ -92,6 +92,8 @@ void early_pch_init_grantley(void)
 	const uint16_t pch_did = id >> 16;
 	if (pch_did >= 0x8d40 && pch_did <= 0x8d5f)
 		early_usb_init_wellsburg();
+	else if (pch_did >= 0x8c40 && pch_did <= 0x8c5f)
+		early_usb_init_lpt();
 
 	/* The native path reaches this through early_pch_init_native(). */
 	early_thermal_init();

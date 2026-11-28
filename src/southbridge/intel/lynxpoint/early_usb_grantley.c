@@ -8,8 +8,8 @@
 #include <southbridge/intel/lynxpoint/pch.h>
 #include <types.h>
 
-static void wellsburg_iobp_update(const u32 address, const u32 andvalue,
-				  const u32 orvalue)
+static void ehci_iobp_update(const u32 address, const u32 andvalue,
+			     const u32 orvalue)
 {
 	const u32 before = pch_iobp_read(address);
 	pch_iobp_update(address, andvalue, orvalue);
@@ -23,8 +23,8 @@ static void wellsburg_iobp_update(const u32 address, const u32 andvalue,
 		       address, expected);
 }
 
-static void wellsburg_ehci_hcs_init(const pci_devfn_t dev,
-				    const uintptr_t ehci_bar)
+static void grantley_ehci_hcs_init(const pci_devfn_t dev,
+				   const uintptr_t ehci_bar)
 {
 	const u32 old_bar = pci_read_config32(dev, PCI_BASE_ADDRESS_0);
 	const u16 old_command = pci_read_config16(dev, PCI_COMMAND);
@@ -42,17 +42,29 @@ static void wellsburg_ehci_hcs_init(const pci_devfn_t dev,
 	pci_write_config32(dev, PCI_BASE_ADDRESS_0, old_bar);
 }
 
-void early_usb_init_wellsburg(void)
+static void early_usb_init_common(const unsigned int first_port_block)
 {
-	wellsburg_ehci_hcs_init(PCH_EHCI1_DEV, PCH_EHCI1_TEMP_BAR0);
-	wellsburg_ehci_hcs_init(PCH_EHCI2_DEV, PCH_EHCI2_TEMP_BAR0);
+	grantley_ehci_hcs_init(PCH_EHCI1_DEV, PCH_EHCI1_TEMP_BAR0);
+	grantley_ehci_hcs_init(PCH_EHCI2_DEV, PCH_EHCI2_TEMP_BAR0);
 
-	wellsburg_iobp_update(0xe5007f04, 0xffffdcff, 0x00004480);
+	ehci_iobp_update(0xe5007f04, 0xffffdcff, 0x00004480);
 
 	for (unsigned int port = 0; port < physical_port_count(); port++)
-		wellsburg_iobp_update(0xe500400f + (port + 1) * 0x100,
-				      ~BIT(0), 0);
+		ehci_iobp_update(0xe500400f + (port + first_port_block) * 0x100,
+				 ~BIT(0), 0);
 
-	wellsburg_iobp_update(0xe5007f14, ~0U, BIT(20) | BIT(19));
-	wellsburg_iobp_update(0xe5007f02, ~(BIT(23) | BIT(22)), 0);
+	ehci_iobp_update(0xe5007f14, ~0U, BIT(20) | BIT(19));
+	ehci_iobp_update(0xe5007f02, ~(BIT(23) | BIT(22)), 0);
+}
+
+void early_usb_init_wellsburg(void)
+{
+	/* Wellsburg stock firmware starts the per-port block at port 1. */
+	early_usb_init_common(1);
+}
+
+void early_usb_init_lpt(void)
+{
+	/* Client Lynx Point stock firmware starts the per-port block at port 0. */
+	early_usb_init_common(0);
 }
