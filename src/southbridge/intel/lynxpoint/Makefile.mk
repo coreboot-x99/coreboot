@@ -45,10 +45,10 @@ endif
 romstage-y += pmutil.c
 romstage-y += iobp.c
 
-romstage-$(CONFIG_USE_NATIVE_RAMINIT) += early_pch_native.c early_usb_native.c iobp.c thermal.c dmi.c
+romstage-$(CONFIG_USE_NATIVE_RAMINIT) += early_pch_native.c early_usb_native.c early_usb_hcs.c iobp.c thermal.c dmi.c
 subdirs-$(CONFIG_USE_NATIVE_RAMINIT) += hsio
 
-romstage-$(CONFIG_USE_BROADWELL_MRC) += early_pch_native.c early_usb_native.c iobp.c thermal.c dmi.c
+romstage-$(CONFIG_USE_BROADWELL_MRC) += early_pch_native.c early_usb_native.c early_usb_hcs.c iobp.c thermal.c dmi.c
 subdirs-$(CONFIG_USE_BROADWELL_MRC) += hsio
 
 ifeq ($(CONFIG_INTEL_LYNXPOINT_LP),y)

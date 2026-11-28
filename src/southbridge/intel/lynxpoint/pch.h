@@ -55,6 +55,9 @@
 void pch_dmi_setup_physical_layer(void);
 void pch_dmi_tc_vc_mapping(u32 vc0, u32 vc1, u32 vcp, u32 vcm);
 void early_usb_init(void);
+unsigned int is_usbr_enabled(void);
+unsigned int physical_port_count(void);
+void common_ehci_hcs_init(void);
 void early_thermal_init(void);
 void early_pch_init_native(bool s3resume);
 void early_pch_init_grantley(void);
