@@ -77,12 +77,45 @@ static void iio_set_link_caps(unsigned int stack, const u8 *widths,
 	}
 }
 
+/* IIO DFX global function (bus 0, device 6, function 7) */
+#define IIO_DFX_GLOBAL_DEV	PCI_DEV(0, 6, 7)
+/* TSWCTL1_IIO_DFX_GLOBAL_REG, HSX reset value 0x000083fc */
+#define IIO_TSWCTL1		0x308
+#define IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH	(1 << 1)
+#define IIO_TSWCTL1_DISABLE_RFOFREEZE		(1 << 0)
+#define IIO_TSWCTL1_NP_PF_DISABLE_MASK		(0x3f << 2)
+
+/*
+ * Memory-to-memory DMA write traffic can wedge the Ubox lock FSM and
+ * hang the IIO. Stock firmware enables the two disable bits on every
+ * Haswell-EP stepping.
+ */
+static void iio_apply_hang_workarounds(void)
+{
+	u32 tswctl1 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1);
+
+	/*
+	 * On C0 and newer stock firmware also clears the np_pf_disable_global
+	 * bits (their reset value of 1 is only wanted on the earliest
+	 * steppings, where it works around an IRP hang with Rd/Wr
+	 * conflicts).
+	 */
+	tswctl1 &= ~IIO_TSWCTL1_NP_PF_DISABLE_MASK;
+	tswctl1 |= IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH |
+		   IIO_TSWCTL1_DISABLE_RFOFREEZE;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1, tswctl1);
+
+	printk(BIOS_DEBUG, "IIO: tswctl1 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1));
+}
+
 void grantley_iio_init(const struct northbridge_intel_grantley_config *cfg)
 {
 	if (!cfg->start_iio_links)
 		return;
 
-	/* The receivers have to be set up before the links start training. */
+	/* The workarounds and receivers have to be set up before the links start training. */
+	iio_apply_hang_workarounds();
 	grantley_iio_phy_init();
 
 	/*
