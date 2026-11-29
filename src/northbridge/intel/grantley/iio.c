@@ -2,6 +2,7 @@
 
 #include <commonlib/helpers.h>
 #include <console/console.h>
+#include <cpu/intel/grantley/grantley_routing.h>
 #include <device/pci_ops.h>
 #include <device/pciexp.h>
 #include "chip.h"
@@ -84,15 +85,39 @@ static void iio_set_link_caps(unsigned int stack, const u8 *widths,
 #define IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH	(1 << 1)
 #define IIO_TSWCTL1_DISABLE_RFOFREEZE		(1 << 0)
 #define IIO_TSWCTL1_NP_PF_DISABLE_MASK		(0x3f << 2)
+/* FWDPROGRESS0_IIO_DFX_GLOBAL_REG */
+#define IIO_FWDPROGRESS0	0x400
+#define IIO_FWDPROGRESS0_ARB_TIMEOUT_MASK	(0xffff << 8)
+#define IIO_FWDPROGRESS0_ARB_TIMEOUT_VAL	(0xff << 8)
+#define IIO_FWDPROGRESS0_INBARB_BACKOFF		(0xf << 26)
+/* R_CC_TX_CTL */
+#define IIO_CC_TX_CTL		0x638
+#define IIO_CC_TX_CTL_TX_RXDET			(1 << 1)
+/* SWDBGCTL0_IIO_DFX_GLOBAL_REG */
+#define IIO_SWDBGCTL0		0x3c4
+#define IIO_SWDBGCTL0_DFR_EN_INTREMAP		(1 << 27)
+/* R_DFX_HVM */
+#define IIO_DFX_HVM		0x11c
+#define IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS	(1 << 3)
+/* R_CPU_CAPID2, PCIe disable fuses on the uncore bus */
+#define IIO_CAPIDS_DEVFN	PCI_DEV(grantley_uncore_bus(), 30, 3)
+#define IIO_CPU_CAPID2		0x8c
+#define IIO_CPU_CAPID2_PCIE_DISXPDEV	(0xfff << 3)
+/* IRP MISC registers on the IIO core (device 5) */
+#define IIO_CORE_DEVFN		PCI_DEV(0, 5, 0)
+#define IIO_CORE_RAS_DEVFN	PCI_DEV(0, 5, 2)
+#define IIO_IRP_MISC_DFX0	0x800
+#define IIO_IRP_MISC_DFX0_DISABLE_PF_ACK_BYPASS	(1 << 31)
+#define IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_MASK	0xf
+#define IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_VAL	6
+/* ERRPINDAT_IIO_RAS_REG */
+#define IIO_ERRPINDAT		0xac
+#define IIO_ERRPINDAT_PIN012	0x7
 
-/*
- * Memory-to-memory DMA write traffic can wedge the Ubox lock FSM and
- * hang the IIO. Stock firmware enables the two disable bits on every
- * Haswell-EP stepping.
- */
 static void iio_apply_hang_workarounds(void)
 {
 	u32 tswctl1 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1);
+	u32 fwdprog0, miscdfx0, cctxctl, swdbgctl0, hvm, errpindat, capid2;
 
 	/*
 	 * On C0 and newer stock firmware also clears the np_pf_disable_global
@@ -107,6 +132,79 @@ static void iio_apply_hang_workarounds(void)
 
 	printk(BIOS_DEBUG, "IIO: tswctl1 %08x\n",
 	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1));
+
+	/*
+	 * Completions can be starved at the head of the switch queue under
+	 * load; stock firmware limits the arbitration timeout and backs the
+	 * inbound arbiter off on every Haswell-EP stepping.
+	 */
+	fwdprog0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0);
+	fwdprog0 &= ~IIO_FWDPROGRESS0_ARB_TIMEOUT_MASK;
+	fwdprog0 |= IIO_FWDPROGRESS0_ARB_TIMEOUT_VAL |
+		    IIO_FWDPROGRESS0_INBARB_BACKOFF;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0, fwdprog0);
+
+	printk(BIOS_DEBUG, "IIO: fwdprogress0 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0));
+
+	/*
+	 * disable_pf_ack_bypass_path must be cleared;
+	 * p_pf_snp_rsp_holdoff_cnt follows the reference default of 6.
+	 */
+	miscdfx0 = pci_s_read_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0);
+	miscdfx0 &= ~IIO_IRP_MISC_DFX0_DISABLE_PF_ACK_BYPASS;
+	miscdfx0 &= ~IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_MASK;
+	miscdfx0 |= IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_VAL;
+	pci_s_write_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0, miscdfx0);
+
+	printk(BIOS_DEBUG, "IIO: irp_misc_dfx0 %08x\n",
+	       pci_s_read_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0));
+
+	/*
+	 * TxRxDetect must alternate between the P and N legs
+	 * instead of polling only the P leg.
+	 */
+	cctxctl = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_CC_TX_CTL);
+	cctxctl |= IIO_CC_TX_CTL_TX_RXDET;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_CC_TX_CTL, cctxctl);
+
+	printk(BIOS_DEBUG, "IIO: cc_tx_ctl %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_CC_TX_CTL));
+
+	/* Permanent workaround: dfr_en_intremap must be set. */
+	swdbgctl0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0);
+	swdbgctl0 |= IIO_SWDBGCTL0_DFR_EN_INTREMAP;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0, swdbgctl0);
+
+	printk(BIOS_DEBUG, "IIO: swdbgctl0 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0));
+
+	/*
+	 * On SKUs with reduced PCIe lanes D1:F0
+	 * must not be hidden, otherwise the chicken bit is set. The
+	 * PCIE_DISXPDEV fuses tell the two cases apart.
+	 */
+	capid2 = pci_s_read_config32(IIO_CAPIDS_DEVFN, IIO_CPU_CAPID2);
+	hvm = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM);
+	if (capid2 & IIO_CPU_CAPID2_PCIE_DISXPDEV)
+		hvm &= ~IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS;
+	else
+		hvm |= IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM, hvm);
+
+	printk(BIOS_DEBUG, "IIO: capid2 %08x dfx_hvm %08x\n", capid2,
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM));
+
+	/*
+	 * The default value of the error pin data register
+	 * leaves the platform error pins unusable.
+	 */
+	errpindat = pci_s_read_config32(IIO_CORE_RAS_DEVFN, IIO_ERRPINDAT);
+	errpindat |= IIO_ERRPINDAT_PIN012;
+	pci_s_write_config32(IIO_CORE_RAS_DEVFN, IIO_ERRPINDAT, errpindat);
+
+	printk(BIOS_DEBUG, "IIO: errpindat %08x\n",
+	       pci_s_read_config32(IIO_CORE_RAS_DEVFN, IIO_ERRPINDAT));
 }
 
 void grantley_iio_init(const struct northbridge_intel_grantley_config *cfg)
