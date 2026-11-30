@@ -127,7 +127,8 @@ _Static_assert(CONFIG_ECAM_MMCONF_BASE_ADDRESS == GRANTLEY_ECAM_BASE,
 static void grantley_domain_scan_bus(struct device *dev)
 {
 	/* Bus 0xff carries the socket 0 uncore devices, as on stock firmware. */
-	dev->downstream->max_subordinate = GRANTLEY_WARM_UNCORE_BUS - 1;
+	/* TODO: Not true for multi-socket systems */
+	dev->downstream->max_subordinate = 0xff - 1;
 	pci_host_bridge_scan_bus(dev);
 }
 

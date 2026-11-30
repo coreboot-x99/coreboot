@@ -35,18 +35,6 @@
 
 #define VCODE_API_DELAY_COUNT		0x1000
 
-/* Cold four-socket map: socket zero occupies buses 0x00 through 0x3f. */
-#define GRANTLEY_COLD_UNCORE_BUS		0x3f
-#define GRANTLEY_COLD_CPUBUSNO			0x80003f00
-#define GRANTLEY_COLD_IIO_BUS_RULE		0x13f00
-#define GRANTLEY_COLD_MMCFG_TARGET_LIST		0x006d2240
-
-/* Warm single-socket map: all 256 buses route to socket zero. */
-#define GRANTLEY_WARM_UNCORE_BUS		0xff
-#define GRANTLEY_WARM_CPUBUSNO			0x8000ff00
-#define GRANTLEY_WARM_IIO_BUS_RULE		0x1ff00
-#define GRANTLEY_WARM_MMCFG_TARGET_LIST		0
-
 #define GRANTLEY_CF8(bus, dev, fn, reg) \
 	((1 << 31) | ((bus) << 16) | ((dev) << 11) | ((fn) << 8) | (reg))
 
@@ -107,11 +95,6 @@
 
 #define CSR_VCU_MAILBOX_INTERFACE			GRANTLEY_MMCFG(1, 31, 0, 0x40)
 #define CSR_VCU_MAILBOX_DATA				GRANTLEY_MMCFG(1, 31, 0, 0x44)
-
-#define GRANTLEY_UBOX	0x87000	/* 16.7 */
-#define GRANTLEY_PCU	0xf2000	/* 30.2 */
-#define GRANTLEY_VCU	0xf8000	/* 31.0 */
-#define GRANTLEY_CFG_NODE 0x85040	/* 16.5.0x40 */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
