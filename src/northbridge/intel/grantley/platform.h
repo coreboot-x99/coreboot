@@ -17,4 +17,6 @@ bool mainboard_get_board_identity(struct grantley_board_identity *identity);
 /* PCH compatibility check for Grantley platform (Lynx Point, Wildcat Point, Wellsburg). */
 bool grantley_pch_is_supported(uint16_t vendor, uint16_t device);
 
+void run_memory_qpi_init_peim(void);
+
 #endif

@@ -25,6 +25,7 @@ romstage-y += uncore_runner/pei_image.c
 romstage-y += uncore_runner/pei_hobs.c
 romstage-y += uncore_runner/memory_info.c
 romstage-y += uncore_runner/me_uma.c
+romstage-y += uncore_runner/uncore_runner.c
 
 postcar-y += memmap.c
 ramstage-y += memmap.c
