@@ -347,8 +347,7 @@ static void dmi_retrain(void)
 
 	pci_s_write_config16(dmi, DMI_LNKCON,
 			     pci_s_read_config16(dmi, DMI_LNKCON) | PCI_EXP_LNKCTL_RL);
-	if (!wait_ms(100, !(pci_s_read_config16(dmi, DMI_LNKSTS) & PCI_EXP_LNKSTA_LT)))
-		printk(BIOS_ERR, "DMI: Link training timed out\n");
+	do {} while (pci_s_read_config16(dmi, DMI_LNKSTS) & PCI_EXP_LNKSTA_LT);
 }
 
 /* The uncore initializer leaves DMI at Gen1; train it to Gen2 as on Haswell. */
