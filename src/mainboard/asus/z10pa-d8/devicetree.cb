@@ -32,7 +32,7 @@ chip northbridge/intel/grantley # Haswell-EP / Broadwell-EP (LGA2011-3)
 		chip southbridge/intel/lynxpoint # C612/Wellsburg
 			# LPC generic decode windows and GPE enables as left by stock.
 			register "gen1_dec" = "LPC_IO(0x200, 0x100)"
-			register "gen2_dec" = "0x00000000"
+			#register "gen1_dec" = "LPC_IO(0x290, 0x10)"
 			register "gen3_dec" = "LPC_IO(0xca0, 0x10)"
 			register "gen4_dec" = "LPC_IO(0x600, 0x20)"
 			register "gpe0_en_1" = "0x200"
@@ -49,7 +49,62 @@ chip northbridge/intel/grantley # Haswell-EP / Broadwell-EP (LGA2011-3)
 			device pci 1c.5 on end # PCIe port 6
 			device pci 1c.7 on end # PCIe port 8
 			device pci 1d.0 on end # EHCI #1
-			device pci 1f.0 on end # LPC bridge
+			device pci 1f.0 on	# LPC bridge
+				chip superio/nuvoton/nct6779d
+					device pnp 2e.1   off end	# Parallel
+					device pnp 2e.2   on		# UART A
+						io  0x60 = 0x03f8
+						irq 0x70 = 4
+					end
+					device pnp 2e.3   on		# UART B
+						io  0x60 = 0x02f8
+						irq 0x70 = 3
+					end
+					device pnp 2e.5   on		# PS/2 Keyboard/Mouse
+						io  0x60 = 0x0060
+						io  0x62 = 0x0064
+						irq 0x70 = 1		# + Keyboard IRQ
+						irq 0x72 = 12		# + Mouse IRQ
+					end
+					device pnp 2e.6   off end	# CIR
+					device pnp 2e.7   off end	# GPIO6-8
+					device pnp 2e.8   off end	# WDT1
+					device pnp 2e.108 on		# GPIO0
+						irq 0xe1 = 0xd6
+					end
+					device pnp 2e.308 off end	# GPIO base
+					device pnp 2e.9   off end	# GPIO1-8
+					device pnp 2e.109 off end	# GPIO1
+					device pnp 2e.209 off end	# GPIO2
+					device pnp 2e.309 off end	# GPIO3
+					device pnp 2e.409 off end	# GPIO4
+					device pnp 2e.509 on		# GPIO5
+						irq 0xf5 = 0xfa
+					end
+					device pnp 2e.609 off end	# GPIO6
+					device pnp 2e.709 off end	# GPIO7
+					device pnp 2e.a   on		# ACPI
+						irq 0xe7 = 0x11
+						irq 0xf2 = 0x5d
+					end
+					device pnp 2e.b   on		# HWM, LED
+						io  0x60 = 0x0290 	# HWM base address
+						irq 0x70 = 0
+					end
+					device pnp 2e.d   off end	# WDT1
+					device pnp 2e.e   off end	# CIR wake-up
+					device pnp 2e.f   on		# GPIO PP/OD
+						irq 0xe0 = 0xfe
+						irq 0xe4 = 0xfa
+						irq 0xe6 = 0x7f
+					end
+					device pnp 2e.14  off end	# Port 80 UART
+					device pnp 2e.16  off end	# Deep Sleep
+				end
+				#chip drivers/pc80/tpm
+				#	device pnp 0c31.0 on  end	# TPM
+				#end
+			end
 			device pci 1f.2 on end # SATA controller (AHCI)
 			device pci 1f.3 on end # SMBus
 		end
