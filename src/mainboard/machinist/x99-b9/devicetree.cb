@@ -1,6 +1,7 @@
 ## SPDX-License-Identifier: GPL-2.0-or-later
 
 chip northbridge/intel/grantley
+	register "vtd_support" = "1"
 	register "start_iio_links" = "true"
 	register "iou0_bifurcation" = "IIO_BIFURCATE_X16"
 	register "iou1_bifurcation" = "IIO_BIFURCATE_X16"
