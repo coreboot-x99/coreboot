@@ -20,39 +20,33 @@
 
 static void dma_program_dca_tag_map(struct device *dev)
 {
-	struct resource *res;
-	unsigned int tag;
-	u16 dca_offset;
-	u8 version;
-	u64 map = 0;
-	void *bar;
-
-	res = probe_resource(dev, PCI_BASE_ADDRESS_0);
+	struct resource *res = probe_resource(dev, PCI_BASE_ADDRESS_0);
 	if (!res || !res->base || res->size < DMA_DCA_TAG_MAP_HIGH + sizeof(u32))
 		return;
 
-	bar = (void *)(uintptr_t)res->base;
-	dca_offset = read16(bar + DMA_DCAOFFSET);
+	uintptr_t bar = res->base;
+	u16 dca_offset = read16p(bar + DMA_DCAOFFSET);
 	if (!dca_offset || dca_offset > res->size - (DMA_DCA_TAG_MAP_HIGH + sizeof(u32))) {
 		printk(BIOS_WARNING, "%s: invalid DCA block offset %04x\n", dev_path(dev), dca_offset);
 		return;
 	}
 
 	/* The DCA block version is independent of the IOAT engine version. */
-	version = read8(bar + dca_offset + DMA_DCA_VERSION);
+	u8 version = read8p(bar + dca_offset + DMA_DCA_VERSION);
 	if ((version & DMA_DCA_VERSION_MAJOR) != DMA_DCA_VERSION_1) {
 		printk(BIOS_WARNING, "%s: unsupported DCA version %02x\n", dev_path(dev), version);
 		return;
 	}
 
-	for (tag = 0; tag < DMA_DCA_TAG_MAP_TAGS; tag++)
+	u64 map = 0;
+	for (unsigned int tag = 0; tag < DMA_DCA_TAG_MAP_TAGS; tag++)
 		map |= (u64)(DMA_DCA_TAG_MAP_SELECT | tag) << (8 * tag);
 
-	write32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW, (u32)map);
-	write32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH, (u32)(map >> 32));
+	write32p(bar + dca_offset + DMA_DCA_TAG_MAP_LOW, (u32)map);
+	write32p(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH, (u32)(map >> 32));
 
-	if (read32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW) != (u32)map ||
-	    read32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH) != (u32)(map >> 32))
+	if (read32p(bar + dca_offset + DMA_DCA_TAG_MAP_LOW) != (u32)map ||
+	    read32p(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH) != (u32)(map >> 32))
 		printk(BIOS_WARNING, "%s: DCA tag map write did not stick\n", dev_path(dev));
 }
 
