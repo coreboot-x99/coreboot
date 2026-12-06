@@ -104,10 +104,15 @@ uint8_t grantley_uncore_bus(void);
 #else
 #include <cpu/x86/msr.h>
 
+static inline uint8_t grantley_iio_bus(void)
+{
+	const msr_t buses = rdmsr(0x300);
+	return buses.lo & (1U << 31) ? (buses.lo >> 0) & 0xff : 0;
+}
+
 static inline uint8_t grantley_uncore_bus(void)
 {
 	const msr_t buses = rdmsr(0x300);
-
 	return buses.lo & (1U << 31) ? (buses.lo >> 8) & 0xff : 0;
 }
 #endif

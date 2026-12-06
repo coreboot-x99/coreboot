@@ -38,6 +38,7 @@ void mainboard_romstage_entry(void)
 	report_cpu_info();
 
 	printk(BIOS_INFO, "Grantley diagnostic: host %08x, LPC %08x\n", host, pch);
+	printk(BIOS_INFO, "Found %u HAs\n", grt_get_num_ha());
 
 	if (!grantley_pch_is_supported(pch & 0xffff, pch >> 16))
 		printk(BIOS_WARNING, "Grantley: unrecognized PCH %04x:%04x, "

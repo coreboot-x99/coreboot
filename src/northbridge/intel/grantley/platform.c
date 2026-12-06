@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+#include <assert.h>
+#include <cpu/intel/grantley/grantley_routing.h>
 #include <device/pci_ids.h>
+#include <device/pci_ops.h>
+#include <types.h>
+
 #include "platform.h"
 
 bool grantley_pch_is_supported(uint16_t vendor, uint16_t device)
@@ -30,4 +35,19 @@ bool grantley_pch_is_supported(uint16_t vendor, uint16_t device)
 	default:
 		return false;
 	}
+}
+
+u32 grt_get_capid(u8 index)
+{
+	assert(index <= 6);
+
+	const u8 bus = grantley_uncore_bus();
+	const pci_devfn_t pcu_fun3 = PCI_DEV(bus, 30, 3);
+
+	return pci_s_read_config32(pcu_fun3, 0x84 + 4 * index);
+}
+
+u8 grt_get_num_ha(void)
+{
+	return grt_get_capid(6) & BIT(29) ? 2 : 1; // de_skt_secondha
 }
