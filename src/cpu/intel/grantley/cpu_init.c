@@ -9,6 +9,7 @@
 #include <cpu/x86/msr.h>
 #include <cpu/x86/mtrr.h>
 #include <device/device.h>
+#include <device/pci_ops.h>
 #include <drivers/intel/oc_mailbox/oc_mailbox.h>
 #include "grantley.h"
 
@@ -67,11 +68,21 @@ static int grantley_get_cpu_count(void)
 	const unsigned int threads = count.lo & 0xffff;
 	const unsigned int cores = count.lo >> 16;
 
-	/* This platform currently initializes a single socket, not QPI peers. */
-	if (!cores || threads < cores || threads > 2 * cores || threads > CONFIG_MAX_CPUS)
+	/* TODO: Hardcoded, assumes uncore bus numbers - should pull info from UDS */
+	unsigned int sockets = 0;
+	if (pci_s_read_config32(PCI_DEV(0x3f, 16, 7), 0) != 0xffffffff)
+		sockets++;
+	if (pci_s_read_config32(PCI_DEV(0x7f, 16, 7), 0) != 0xffffffff)
+		sockets++;
+	if (pci_s_read_config32(PCI_DEV(0xbf, 16, 7), 0) != 0xffffffff)
+		sockets++;
+	if (pci_s_read_config32(PCI_DEV(0xff, 16, 7), 0) != 0xffffffff)
+		sockets++;
+
+	printk(BIOS_DEBUG, "Grantley: %u sockets, %u cores, %u threads\n", sockets, cores, threads);
+	if (!sockets || !cores || threads < cores || threads > 2 * cores || threads > CONFIG_MAX_CPUS)
 		die("Grantley: invalid or unsupported CPU thread count\n");
-	printk(BIOS_DEBUG, "Grantley: %u cores, %u threads\n", cores, threads);
-	return threads;
+	return threads * sockets;
 }
 
 static void get_microcode_info(const void **microcode, size_t *size, int *parallel)

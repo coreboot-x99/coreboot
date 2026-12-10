@@ -56,3 +56,34 @@ check_for_clean_reset:
 
 .Lenter_car:
 	jmp	*%esp
+
+#include <cpu/intel/grantley/grantley_routing.h>
+
+.global PostNemUncoreInit
+PostNemUncoreInit:
+	pusha
+
+	/* Get local socket ID */
+	movd	%xmm2, %ecx
+	shrl	$24, %ecx
+	/* Get SBSP socket ID */
+	movd	%xmm1, %eax
+	andb	$7, %al
+	/* Check if we are the SBSP */
+	cmpb	%al, %cl
+	jz	i_am_sbsp
+
+	/* Push before overwriting */
+	push	%ecx
+
+	/* Clear BSP flag in MSR */
+	movl	$MSR_XAPIC_BASE, %ecx
+	rdmsr
+	andl	$~(1 << 8), %eax
+	wrmsr
+
+	call	await_synch
+
+i_am_sbsp:
+	popa
+	ret

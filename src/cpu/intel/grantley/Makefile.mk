@@ -6,6 +6,8 @@ bootblock-y += ../car/bootblock.c
 # behavior) instead of reset+HLT; see car_early_reset.S for the evidence.
 bootblock-y += car_early_reset.S
 
+bootblock-y += bootblock.c
+
 postcar-y += ../car/non-evict/exit_car.S
 romstage-y += ../car/romstage.c
 
