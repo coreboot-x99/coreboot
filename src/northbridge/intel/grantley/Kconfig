@@ -126,13 +126,4 @@ config DCACHE_BSP_STACK_SIZE
 	  Stack for coreboot's own romstage code; the vendor PEIM runs on
 	  the descending stack the romstage reserves for it.
 
-config FIXED_MCHBAR_MMIO_BASE
-	default 0xfed10000
-
-config FIXED_DMIBAR_MMIO_BASE
-	default 0xfed18000
-
-config FIXED_EPBAR_MMIO_BASE
-	default 0xfed19000
-
 endif
