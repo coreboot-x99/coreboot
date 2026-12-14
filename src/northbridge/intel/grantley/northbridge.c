@@ -178,6 +178,12 @@ static void grantley_vtd_set_coherency(void *unused)
 
 BOOT_STATE_INIT_ENTRY(BS_DEV_INIT, BS_ON_EXIT, grantley_vtd_set_coherency, NULL);
 
+void soc_fill_fadt(acpi_fadt_t *fadt)
+{
+	fadt->flags &= ~ACPI_FADT_APIC_CLUSTER;
+	fadt->flags |= ACPI_FADT_APIC_PHYSICAL;
+}
+
 static unsigned long grantley_write_acpi_tables(const struct device *dev,
 						unsigned long current,
 						struct acpi_rsdp *rsdp)
