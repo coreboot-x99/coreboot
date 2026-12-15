@@ -4,7 +4,7 @@ chip northbridge/intel/grantley
 	register "start_iio_links" = "true"
 	register "vtd_support" = "true"
 	register "iou0_bifurcation" = "IIO_BIFURCATE_X16"
-	register "iou1_bifurcation" = "IIO_BIFURCATE_X16"
+	register "iou1_bifurcation" = "IIO_BIFURCATE_X8X8"
 	register "iou2_bifurcation" = "IIO_BIFURCATE_X4X4"
 
 	device domain 0x0 on
@@ -20,8 +20,8 @@ chip northbridge/intel/grantley
 		device pci 01.0 on end # PCIe Root Port 1 (x4)
 		device pci 01.1 on end # PCIe Root Port 1 (x4 M.2 NVMe)
 		device pci 02.0 on end # PCIe Root Port 2 (x16 slot)
-		device pci 03.0 on end # PCIe Root Port 3 (x16 slot)
-		device pci 03.2 off end # PCIe Root Port 3, x8 half (absent in x16 mode)
+		device pci 03.0 on end # PCIe Root Port 7 (x8)
+		device pci 03.2 on end # PCIe Root Port 9 (x8)
 		device pci 05.0 on end # IIO System Management / MMCFG
 		device pci 05.1 on end # IIO Hot Plug
 		device pci 05.2 on end # IIO RAS, Error Status
