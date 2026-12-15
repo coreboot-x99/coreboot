@@ -8,6 +8,7 @@
 #include <device/pci_def.h>
 #include <device/pci_ids.h>
 #include <device/pci_ops.h>
+#include <drivers/intel/oc_mailbox/oc_mailbox.h>
 #include <timer.h>
 
 #define PCU_BIOS_MAILBOX_DATA	0x8c
@@ -190,6 +191,8 @@ static void grantley_bios_init_completion(void *unused)
 	set_bios_reset_cpl(pcu, 3);
 	if (prepare_pm)
 		pm_post_phase3(bus);
+	/* Apply voltage offsets before CPL4 locks the BIOS mailbox. */
+	program_oc_mailbox();
 	/* CPL4 locks the BIOS mailbox; issue it only after PM configuration. */
 	set_bios_reset_cpl(pcu, 4);
 
