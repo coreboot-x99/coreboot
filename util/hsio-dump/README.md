@@ -22,15 +22,17 @@ found without any symbol information: the address always matches
 	util/hsio-dump/hsio-dump.py IMAGE --compare src/southbridge/intel/lynxpoint/hsio/wbg_b0.c
 	util/hsio-dump/hsio-dump.py IMAGE --emit 2 > table.c
 
-`--compare` names every run it finds, by direct match, by the concatenation
+`--compare` matches each run it finds, by direct match, by the concatenation
 of two reference tables (vendor images pack the dedicated and shared tables
 back to back) or by the best partial match. Comparison is order insensitive:
 vendor builds sort the rows differently from the coreboot tables while the
 values stay the same.
 
 `--emit N` prints run N as a C array in coreboot style, with the mask written
-in its complemented form (`~0x00039ef7`), ready to paste into a `hsio/*.c`
-file. `--emit all` skips runs shorter than eight rows.
+as the complement of the raw 32-bit and-mask (`~0xfffc6108`, which evaluates
+to `0x00039ef7`), ready to paste into a `hsio/*.c` file. `--emit all` skips
+runs shorter than eight rows. `--base OFFSET` adds an offset such as the
+flash base to the reported and emitted addresses; it defaults to 0.
 
 ## Notes
 

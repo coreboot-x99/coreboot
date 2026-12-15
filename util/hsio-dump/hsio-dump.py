@@ -139,33 +139,49 @@ def main():
                     help="offset added to the image offset in the report (e.g. flash base)")
     args = ap.parse_args()
 
-    buf = open(args.image, "rb").read()
+    try:
+        with open(args.image, "rb") as f:
+            buf = f.read()
+    except OSError as error:
+        sys.exit(f"{args.image}: {error}")
+    base = args.base
     runs = find_runs(buf, args.min)
     print(f"{args.image}: {len(buf)} bytes, {len(runs)} candidate runs")
     for i, (off, rows) in enumerate(runs):
-        print(f"  [{i:2d}] off={off:#08x} {describe(rows)} sha={key(rows)}")
+        print(f"  [{i:2d}] off={off + base:#08x} {describe(rows)} sha={key(rows)}")
 
     refs = {}
     for path in args.compare:
-        for name, rows in load_c_tables(path).items():
+        try:
+            tables = load_c_tables(path)
+        except OSError as error:
+            sys.exit(f"{path}: {error}")
+        except ValueError as error:
+            sys.exit(f"{path}: cannot parse hsio table: {error}")
+        for name, rows in tables.items():
             refs[name] = rows
     if refs:
         print("\nmatches against reference tables:")
         for i, (off, rows) in enumerate(runs):
-            print(f"  [{i:2d}] off={off:#08x} {identify(rows, refs)}")
+            print(f"  [{i:2d}] off={off + base:#08x} {identify(rows, refs)}")
 
     if args.emit is not None:
         if args.emit == "all":
             for i, (off, rows) in enumerate(runs):
                 if len(rows) < 8:
                     continue
-                print(f"\n/* image offset {off:#08x}, {len(rows)} rows */")
-                print(emit_c(f"hsio_{off:08x}", rows))
+                addr = off + base
+                print(f"\n/* image offset {addr:#08x}, {len(rows)} rows */")
+                print(emit_c(f"hsio_{addr:08x}", rows))
         else:
-            idx = int(args.emit, 0)
-            off, rows = runs[idx]
-            print(f"\n/* image offset {off:#08x}, {len(rows)} rows */")
-            print(emit_c(f"hsio_{off:08x}", rows))
+            try:
+                idx = int(args.emit, 0)
+                off, rows = runs[idx]
+            except (ValueError, IndexError):
+                sys.exit(f"no run {args.emit!r}")
+            addr = off + base
+            print(f"\n/* image offset {addr:#08x}, {len(rows)} rows */")
+            print(emit_c(f"hsio_{addr:08x}", rows))
     return 0
 
 
