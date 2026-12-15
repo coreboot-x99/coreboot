@@ -222,10 +222,81 @@ static void iio_root_port_init(struct device *dev)
 	}
 }
 
+/* Legacy INTx routing of each root port, ordered INTA..INTD. */
+static const u8 iio_root_port_gsi[][4] = {
+	{ 0x1a, 0x1c, 0x1d, 0x1e }, /* IIO0 */
+	{ 0x1b, 0x1e, 0x1c, 0x1d }, /* IIO1 */
+	{ 0x20, 0x24, 0x25, 0x26 }, /* IIO2 */
+	{ 0x21, 0x25, 0x26, 0x24 }, /* IIO3 */
+	{ 0x22, 0x25, 0x24, 0x26 }, /* IIO4 */
+	{ 0x23, 0x24, 0x26, 0x25 }, /* IIO5 */
+	{ 0x28, 0x2c, 0x2d, 0x2e }, /* IIO6 */
+	{ 0x29, 0x2d, 0x2e, 0x2c }, /* IIO7 */
+	{ 0x2a, 0x2d, 0x2c, 0x2e }, /* IIO8 */
+	{ 0x2b, 0x2c, 0x2e, 0x2d }, /* IIO9 */
+};
+
+static int iio_root_port_index(const struct device *dev)
+{
+	const unsigned int slot = PCI_SLOT(dev->path.pci.devfn);
+	const unsigned int func = PCI_FUNC(dev->path.pci.devfn);
+
+	if (slot == 1 && func <= 1)
+		return func;
+	if (slot >= 2 && slot <= 3 && func <= 3)
+		return 2 + (slot - 2) * 4 + func;
+
+	return -1;
+}
+
 static void iio_root_port_fill_ssdt(const struct device *dev)
 {
-	if (dev->enabled)
-		acpigen_pci_root_port_fill_ssdt(dev, -1, true);
+	const char *scope;
+	const char *name;
+	int index;
+	struct device *child = NULL;
+
+	if (!dev->enabled)
+		return;
+
+	index = iio_root_port_index(dev);
+	if (index < 0)
+		return;
+
+	scope = acpi_device_scope(dev);
+	name = acpi_device_name(dev);
+	if (!scope || !name)
+		return;
+
+	acpigen_write_scope(scope);
+	acpigen_write_device(name);
+	acpigen_write_ADR_pci_device(dev);
+
+	/*
+	 * The entries cover device 0 on the secondary bus, using all functions
+	 * and the root port's fixed pin-to-GSI mapping.
+	 */
+	acpigen_write_method("_PRT", 0);
+	acpigen_emit_byte(RETURN_OP);
+	acpigen_write_package(4);
+	for (unsigned int pin = 0; pin < ARRAY_SIZE(iio_root_port_gsi[index]); pin++)
+		acpigen_write_PRT_GSI_entry(0, pin, iio_root_port_gsi[index][pin]);
+	acpigen_pop_len(); /* Package */
+	acpigen_pop_len(); /* Method */
+
+	while ((child = dev_bus_each_child(dev->downstream, child))) {
+		if (!is_pci(child) || !child->enabled)
+			continue;
+		name = acpi_device_name(child);
+		if (!name)
+			continue;
+		acpigen_write_device(name);
+		acpigen_write_ADR_pci_device(child);
+		acpigen_write_device_end();
+	}
+
+	acpigen_write_device_end();
+	acpigen_write_scope_end();
 }
 
 /* Preserve the generic PCIe bridge's lack of subsystem-ID programming. */
