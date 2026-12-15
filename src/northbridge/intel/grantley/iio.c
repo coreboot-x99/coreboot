@@ -4,6 +4,7 @@
 #include <commonlib/helpers.h>
 #include <console/console.h>
 #include <cpu/intel/grantley/grantley.h>
+#include <cpu/intel/grantley/grantley_routing.h>
 #include <device/pci_ops.h>
 #include <device/pciexp.h>
 #include "chip.h"
@@ -87,6 +88,28 @@ static void iio_set_link_caps(unsigned int stack, const u8 *widths,
 #define IIO_TSWCTL1_NP_PF_DISABLE_MASK		0x17c
 #define IIO_TSWCTL0		0x30c
 #define IIO_TSWCTL0_NP_PF_IOU0			(1 << 2)
+/* FWDPROGRESS0_IIO_DFX_GLOBAL_REG */
+#define IIO_FWDPROGRESS0	0x400
+#define IIO_FWDPROGRESS0_ARB_TIMEOUT_MASK	(0xffff << 8)
+#define IIO_FWDPROGRESS0_ARB_TIMEOUT_VAL	(0xff << 8)
+#define IIO_FWDPROGRESS0_INBARB_BACKOFF		(0xf << 26)
+/* SWDBGCTL0_IIO_DFX_GLOBAL_REG */
+#define IIO_SWDBGCTL0		0x3c4
+#define IIO_SWDBGCTL0_DFR_EN_INTREMAP		(1 << 27)
+#define IIO_SWDBGCTL0_ENABLE_EXTENDED_VTSTF	(1 << 24)
+/* R_DFX_HVM */
+#define IIO_DFX_HVM		0x11c
+#define IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS	(1 << 3)
+/* R_CPU_CAPID2 on the uncore bus: PCIe disable fuses */
+#define IIO_CAPIDS_DEVFN	PCI_DEV(grantley_uncore_bus(), 30, 3)
+#define IIO_CPU_CAPID2		0x8c
+#define IIO_CPU_CAPID2_PCIE_DISXPDEV	(0xfff << 3)
+/* IRP_MISC_DFX0 on the IIO core */
+#define IIO_CORE_DEVFN		PCI_DEV(0, 5, 0)
+#define IIO_IRP_MISC_DFX0	0x800
+#define IIO_IRP_MISC_DFX0_DISABLE_PF_ACK_BYPASS	(1U << 31)
+#define IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_MASK	0xf
+#define IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_VAL	6
 
 static bool iio_has_early_np_pf_workaround(void)
 {
@@ -107,6 +130,8 @@ static void iio_apply_workarounds(void)
 	const bool early = iio_has_early_np_pf_workaround();
 	u32 tswctl1 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1);
 	u32 tswctl0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL0);
+	u32 fwdprog0, miscdfx0, swdbgctl0, capid2;
+	u16 hvm;
 
 	tswctl1 |= IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH |
 		   IIO_TSWCTL1_DISABLE_RFOFREEZE;
@@ -124,6 +149,54 @@ static void iio_apply_workarounds(void)
 	printk(BIOS_DEBUG, "IIO: tswctl1 %08x tswctl0 %08x\n",
 	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1),
 	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL0));
+
+	/*
+	 * Completions can be starved at the head of the switch queue under
+	 * load; limit the arbitration timeout and enable inbound arbiter
+	 * backoff.
+	 */
+	fwdprog0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0);
+	fwdprog0 &= ~IIO_FWDPROGRESS0_ARB_TIMEOUT_MASK;
+	fwdprog0 |= IIO_FWDPROGRESS0_ARB_TIMEOUT_VAL |
+		    IIO_FWDPROGRESS0_INBARB_BACKOFF;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0, fwdprog0);
+	printk(BIOS_DEBUG, "IIO: fwdprogress0 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_FWDPROGRESS0));
+
+	/* Drop the prefetch ack bypass path and hold snoop responses off. */
+	miscdfx0 = pci_s_read_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0);
+	miscdfx0 &= ~IIO_IRP_MISC_DFX0_DISABLE_PF_ACK_BYPASS;
+	miscdfx0 &= ~IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_MASK;
+	miscdfx0 |= IIO_IRP_MISC_DFX0_PF_SNP_RSP_HOLDOFF_VAL;
+	pci_s_write_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0, miscdfx0);
+	printk(BIOS_DEBUG, "IIO: irp_misc_dfx0 %08x\n",
+	       pci_s_read_config32(IIO_CORE_DEVFN, IIO_IRP_MISC_DFX0));
+
+	/*
+	 * Enable interrupt remapping in the DFR block. Steppings up to B0
+	 * also need extended VTSTF disabled.
+	 */
+	swdbgctl0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0);
+	swdbgctl0 |= IIO_SWDBGCTL0_DFR_EN_INTREMAP;
+	if (early)
+		swdbgctl0 &= ~IIO_SWDBGCTL0_ENABLE_EXTENDED_VTSTF;
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0, swdbgctl0);
+	printk(BIOS_DEBUG, "IIO: swdbgctl0 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_SWDBGCTL0));
+
+	/*
+	 * Do not hide D1:F0 on parts with reduced PCIe lanes; the CAPID2
+	 * fuses distinguish those SKUs from full-width parts.
+	 */
+	capid2 = pci_s_read_config32(IIO_CAPIDS_DEVFN, IIO_CPU_CAPID2);
+	hvm = pci_s_read_config16(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM);
+	if (capid2 & IIO_CPU_CAPID2_PCIE_DISXPDEV)
+		hvm &= ~IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS;
+	else
+		hvm |= IIO_DFX_HVM_CFG_INVALID_DEV_MMIO_CHK_DIS;
+	pci_s_write_config16(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM, hvm);
+	printk(BIOS_DEBUG, "IIO: capid2 %08x dfx_hvm %04x\n", capid2,
+	       pci_s_read_config16(IIO_DFX_GLOBAL_DEV, IIO_DFX_HVM));
 }
 
 void grantley_iio_init(const struct northbridge_intel_grantley_config *cfg)
