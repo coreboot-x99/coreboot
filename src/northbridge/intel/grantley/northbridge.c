@@ -2,7 +2,6 @@
 
 #include <assert.h>
 #include <bootstate.h>
-#include <cbmem.h>
 #include <commonlib/helpers.h>
 #include <console/console.h>
 #include <device/device.h>
@@ -25,15 +24,13 @@
 #include "platform.h"
 #include "memmap.h"
 #include <southbridge/intel/lynxpoint/pch.h>
-#include <string.h>
 
 #define GRANTLEY_MMIOL_END		0xfc000000ULL
 /* Stock firmware places the 8 KiB VT-d BAR at the top of MMIOL. */
 #define GRANTLEY_VTD_BASE		0xfbffc000
-/* The PCH audio remapping unit is the second page of the VT-d block. */
-#define GRANTLEY_VTD_ISOCH_BASE		(GRANTLEY_VTD_BASE + 4 * KiB)
-#define GRANTLEY_USB_RMRR_SIZE		(8 * KiB)
-#define GRANTLEY_USB_RMRR_CBMEM_ID	0x524d5252 /* "RMRR" */
+/* Stock firmware gives the PCH IOAPIC and HPET requester IDs on bus 0xf0. */
+#define GRANTLEY_PCH_PCI_BUS		0xf0
+#define GRANTLEY_PCH_IOAPIC_FUNC	7
 #define IIO_VTBAR			0x180
 #define  IIO_VTBAR_EN			(1 << 0)
 #define VTD_ECAP			0x10
@@ -125,65 +122,6 @@ static uintptr_t iio_ioapic_addr(void)
 
 static struct device_operations iio_ioapic_ops;
 
-static bool grantley_is_pch_usb(const struct device *dev)
-{
-	if (!dev || !is_pci(dev) || !dev->enabled)
-		return false;
-	if (dev->upstream->segment_group != 0 || dev->upstream->secondary != 0)
-		return false;
-	return (dev->class >> 8) == PCI_CLASS_SERIAL_USB;
-}
-
-static unsigned long grantley_fill_rmrr(unsigned long current)
-{
-	const struct bus *root = pci_root_bus();
-	struct device *dev = NULL;
-	void *region;
-	uintptr_t base;
-	bool present = false;
-
-	if (!root)
-		return current;
-
-	while ((dev = dev_bus_each_child(root, dev))) {
-		if (grantley_is_pch_usb(dev)) {
-			present = true;
-			break;
-		}
-	}
-	if (!present)
-		return current;
-
-	/*
-	 * Firmware may need a small identity-mapped region for its USB paths.
-	 * coreboot does not keep such a buffer, so reserve a dedicated CBMEM
-	 * region: it stays reserved from the OS and is page aligned.
-	 */
-	region = cbmem_add(GRANTLEY_USB_RMRR_CBMEM_ID, GRANTLEY_USB_RMRR_SIZE);
-	if (!region) {
-		printk(BIOS_WARNING, "Grantley: cannot reserve USB RMRR region\n");
-		return current;
-	}
-	assert(IS_ALIGNED((uintptr_t)region, 4 * KiB));
-	memset(region, 0, GRANTLEY_USB_RMRR_SIZE);
-
-	base = (uintptr_t)region;
-	const unsigned long start = current;
-	current += acpi_create_dmar_rmrr(current, 0, base,
-					 base + GRANTLEY_USB_RMRR_SIZE - 1);
-	dev = NULL;
-	while ((dev = dev_bus_each_child(root, dev))) {
-		if (!grantley_is_pch_usb(dev))
-			continue;
-		current += acpi_create_dmar_ds_pci(current, 0,
-						   PCI_SLOT(dev->path.pci.devfn),
-						   PCI_FUNC(dev->path.pci.devfn));
-	}
-	acpi_dmar_rmrr_fixup(start, current);
-
-	return current;
-}
-
 static unsigned long grantley_fill_atsr(unsigned long current)
 {
 	const unsigned long start = current;
@@ -214,26 +152,19 @@ static unsigned long grantley_fill_atsr(unsigned long current)
 
 static unsigned long grantley_fill_dmar(unsigned long current)
 {
-	const struct device *hda = pcidev_on_root(0x1b, 0);
+	const unsigned long tmp = current;
 	struct device *ioapic = NULL;
-	unsigned long tmp;
 
-	if (hda && hda->enabled) {
-		tmp = current;
-		current += acpi_create_dmar_drhd_4k(current, 0, 0,
-						    GRANTLEY_VTD_ISOCH_BASE);
-		current += acpi_create_dmar_ds_pci(current, hda->upstream->secondary,
-						   PCI_SLOT(hda->path.pci.devfn),
-						   PCI_FUNC(hda->path.pci.devfn));
-		acpi_dmar_drhd_fixup(tmp, current);
-	}
-
-	tmp = current;
+	/*
+	 * HDA is not steered to the isochronous remapping unit, so it stays
+	 * under this include-all unit along with the rest of the PCI segment.
+	 */
 	current += acpi_create_dmar_drhd_4k(current, DRHD_INCLUDE_PCI_ALL, 0,
 					    GRANTLEY_VTD_BASE);
 	current += acpi_create_dmar_ds_ioapic_from_hw(current, IO_APIC_ADDR,
-						      PCH_IOAPIC_PCI_BUS,
-						      PCH_IOAPIC_PCI_SLOT, 0);
+						      GRANTLEY_PCH_PCI_BUS,
+						      PCH_IOAPIC_PCI_SLOT,
+						      GRANTLEY_PCH_IOAPIC_FUNC);
 	while ((ioapic = dev_find_path(ioapic, DEVICE_PATH_IOAPIC))) {
 		const struct device *pci = ioapic->upstream ? ioapic->upstream->dev : NULL;
 
@@ -251,11 +182,10 @@ static unsigned long grantley_fill_dmar(unsigned long current)
 						      PCI_FUNC(pci->path.pci.devfn));
 	}
 	/* The PCH has one HPET block; all of its timers share one requester ID. */
-	current += acpi_create_dmar_ds_msi_hpet(current, 0, PCH_HPET_PCI_BUS,
+	current += acpi_create_dmar_ds_msi_hpet(current, 0, GRANTLEY_PCH_PCI_BUS,
 						PCH_HPET_PCI_SLOT, 0);
 	acpi_dmar_drhd_fixup(tmp, current);
 
-	current = grantley_fill_rmrr(current);
 	current = grantley_fill_atsr(current);
 	current += acpi_create_dmar_rhsa(current, GRANTLEY_VTD_BASE, 0);
 
@@ -415,71 +345,9 @@ static const struct pci_driver iio_ioapic_driver __pci_driver = {
 	.devices = iio_ioapic_ids,
 };
 
-#define DMI_LNKCAP	0x9c
-#define DMI_LNKCON	0x1b0
-#define DMI_LNKSTS	0x1b2
-#define DMI_LNKCON2	0x1c0
-
-static void dmi_print_link_status(int loglevel)
-{
-	const u16 lnksts = pci_s_read_config16(PCI_DEV(0, 0, 0), DMI_LNKSTS);
-	printk(loglevel, "DMI: Running at Gen%u x%u\n", lnksts & 0xf, lnksts >> 4 & 0x1f);
-}
-
-static void dmi_retrain(void)
-{
-	const pci_devfn_t dmi = PCI_DEV(0, 0, 0);
-
-	pci_s_write_config16(dmi, DMI_LNKCON,
-			     pci_s_read_config16(dmi, DMI_LNKCON) | PCI_EXP_LNKCTL_RL);
-	if (!wait_ms(100, !(pci_s_read_config16(dmi, DMI_LNKSTS) & PCI_EXP_LNKSTA_LT)))
-		printk(BIOS_ERR, "DMI: Link training timed out\n");
-}
-
-/* The uncore initializer leaves DMI at Gen1; train it to Gen2 as on Haswell. */
-static void grantley_dmi_gen2(void)
-{
-	const pci_devfn_t dmi = PCI_DEV(0, 0, 0);
-
-	pch_dmi_setup_physical_layer();
-	if ((RCBA8(DLCTL2) & 0xf) != 2)
-		return;
-
-	/* Maximum Link Speed is write-once */
-	pci_s_write_config32(dmi, DMI_LNKCAP,
-			     (pci_s_read_config32(dmi, DMI_LNKCAP) & ~PCI_EXP_LNKCAP_MLS) | 2);
-	pci_s_write_config16(dmi, DMI_LNKCON2,
-			     (pci_s_read_config16(dmi, DMI_LNKCON2) & ~0xf) | 2);
-
-	printk(BIOS_DEBUG, "Retraining DMI at Gen2 speeds...\n");
-	dmi_print_link_status(BIOS_DEBUG);
-
-	dmi_retrain();
-	dmi_print_link_status(BIOS_DEBUG);
-
-	/* Retrain link again for DMI Gen2 speeds */
-	dmi_retrain();
-	dmi_print_link_status(BIOS_INFO);
-}
-
-#define DMI_MISCCTRLSTS_0		0x188
-#define  DISABLE_L0S_ON_TRANSMITTER	(1 << 31)
-
-/* The DMI transmitter does not support L0s, whatever Link Control requests. */
-static void grantley_dmi_disable_l0s(void)
-{
-	const pci_devfn_t dmi = PCI_DEV(0, 0, 0);
-
-	pci_s_write_config32(dmi, DMI_MISCCTRLSTS_0,
-			     pci_s_read_config32(dmi, DMI_MISCCTRLSTS_0) | DISABLE_L0S_ON_TRANSMITTER);
-}
-
 static void grantley_init(void *chip_info)
 {
 	const struct northbridge_intel_grantley_config *cfg = chip_info;
-
-	grantley_dmi_gen2();
-	grantley_dmi_disable_l0s();
 
 	/* The uncore initializer leaves VT-d off; IIO late init would enable it. */
 	if (cfg->vtd_support)

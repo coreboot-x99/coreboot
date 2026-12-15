@@ -25,6 +25,11 @@
 
 #define NMI_OFF	0
 
+/* Stock firmware gives the PCH requester IDs on bus 0xf0. */
+#define GRANTLEY_PCH_PCI_BUS		0xf0
+#define GRANTLEY_PCH_IOAPIC_FUNC	7
+#define GRANTLEY_PCH_IOAPIC_ID		1
+
 /**
  * Set miscellaneous static southbridge features.
  *
@@ -32,9 +37,13 @@
  */
 static void pch_enable_ioapic(struct device *dev)
 {
-	/* Assign unique bus/dev/fn for I/O APIC */
-	pci_write_config16(dev, LPC_IBDF,
-		PCH_IOAPIC_PCI_BUS << 8 | PCH_IOAPIC_PCI_SLOT << 3);
+	/* Assign a unique bus/dev/fn for the I/O APIC. */
+	u16 ibdf = PCH_IOAPIC_PCI_BUS << 8 | PCH_IOAPIC_PCI_SLOT << 3;
+
+	if (CONFIG(NORTHBRIDGE_INTEL_GRANTLEY))
+		ibdf = GRANTLEY_PCH_PCI_BUS << 8 | PCH_IOAPIC_PCI_SLOT << 3 |
+			GRANTLEY_PCH_IOAPIC_FUNC;
+	pci_write_config16(dev, LPC_IBDF, ibdf);
 
 	/* affirm full set of redirection table entries ("write once") */
 	/* PCH-LP has 40 redirection entries */
@@ -43,7 +52,14 @@ static void pch_enable_ioapic(struct device *dev)
 	else
 		ioapic_lock_max_vectors(IO_APIC_ADDR);
 
-	ioapic_setup_gsi0(IO_APIC_ADDR);
+	if (CONFIG(NORTHBRIDGE_INTEL_GRANTLEY)) {
+		ioapic_setup_gsi0_id(IO_APIC_ADDR, GRANTLEY_PCH_IOAPIC_ID);
+		if (get_ioapic_id(IO_APIC_ADDR) != GRANTLEY_PCH_IOAPIC_ID)
+			printk(BIOS_ERR, "PCH: IOAPIC ID %u did not stick, read %u\n",
+			       GRANTLEY_PCH_IOAPIC_ID, get_ioapic_id(IO_APIC_ADDR));
+	} else {
+		ioapic_setup_gsi0(IO_APIC_ADDR);
+	}
 }
 
 static void pch_enable_serial_irqs(struct device *dev)
@@ -68,7 +84,8 @@ static void enable_hpet(struct device *const dev)
 	 */
 	for (i = 0; i < 8; ++i)
 		pci_write_config16(dev, LPC_HnBDF(i),
-			PCH_HPET_PCI_BUS << 8 | PCH_HPET_PCI_SLOT << 3 |
+			(CONFIG(NORTHBRIDGE_INTEL_GRANTLEY) ? GRANTLEY_PCH_PCI_BUS :
+			 PCH_HPET_PCI_BUS) << 8 | PCH_HPET_PCI_SLOT << 3 |
 			(CONFIG(NORTHBRIDGE_INTEL_GRANTLEY) ? 0 : i));
 
 	/* Move HPET to default address 0xfed00000 and enable it */
