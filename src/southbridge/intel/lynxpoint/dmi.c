@@ -4,15 +4,49 @@
 #include <southbridge/intel/lynxpoint/pch.h>
 #include <types.h>
 
+/* DMI link capability register in the PCH RCBA. */
+#define DMI_LCAP		0x21a4
+#define DMI_LCAP_MLS		0x0f
+#define DMI_LCAP_GEN2		0x02
+
+/*
+ * DMI link control 2. Reverse-engineered firmware behavior: the 4-bit
+ * target link speed field is at RCBA 0x21b0 on both Wellsburg and
+ * Lynx Point.
+ */
+#define DMI_DLCTL2_MLS		0x0f
+#define DMI_DLCTL2_GEN1		0x01
+#define DMI_DLCTL2_GEN2		0x02
+
+static void pch_dmi_force_gen1(void)
+{
+	/*
+	 * Leave a non-Gen2 target in the register so callers that verify the
+	 * PCH side before training the CPU end do not proceed on a stale value.
+	 */
+	RCBA8_AND_OR(DLCTL2, ~DMI_DLCTL2_MLS, DMI_DLCTL2_GEN1);
+}
+
 void pch_dmi_setup_physical_layer(void)
 {
-	/** FIXME: We need to make sure the SA supports Gen2 as well **/
-	if ((RCBA32(0x21a4) & 0x0f) == 0x02) {
-		/* Set Gen 2 Common Clock N_FTS */
-		RCBA32_AND_OR(0x2340, ~0x00ff0000, 0x3a << 16);
+	const u32 lcap = RCBA32(DMI_LCAP);
 
-		/* Set Target Link Speed to DMI Gen2 */
-		RCBA8_AND_OR(DLCTL2, ~0x07, 0x02);
+	if ((lcap & DMI_LCAP_MLS) != DMI_LCAP_GEN2) {
+		printk(BIOS_WARNING, "DMI: PCH link capability 0x%08x lacks Gen2\n", lcap);
+		pch_dmi_force_gen1();
+		return;
+	}
+
+	/* Set Gen 2 Common Clock N_FTS */
+	RCBA32_AND_OR(0x2340, ~0x00ff0000, 0x3a << 16);
+
+	/* Set Target Link Speed to DMI Gen2 and verify the PCH accepted it. */
+	RCBA8_AND_OR(DLCTL2, ~DMI_DLCTL2_MLS, DMI_DLCTL2_GEN2);
+	const u8 target = RCBA8(DLCTL2) & DMI_DLCTL2_MLS;
+	if (target != DMI_DLCTL2_GEN2) {
+		printk(BIOS_ERR, "DMI: PCH did not accept Gen2 target (DLCTL2 0x%02x)\n",
+		       RCBA8(DLCTL2));
+		pch_dmi_force_gen1();
 	}
 }
 

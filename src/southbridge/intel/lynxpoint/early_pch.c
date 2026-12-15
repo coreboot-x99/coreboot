@@ -11,6 +11,10 @@
 #include "pch.h"
 #include "chip.h"
 
+#if ENV_SEPARATE_ROMSTAGE && CONFIG(NORTHBRIDGE_INTEL_GRANTLEY)
+void early_pch_init_dmi_gen2(void);
+#endif
+
 #if CONFIG(INTEL_LYNXPOINT_LP)
 #include "lp_gpio.h"
 #else
@@ -129,4 +133,12 @@ void early_pch_init(void)
 
 		RCBA32(0x2324) = 0x00854c74;
 	}
+
+#if ENV_SEPARATE_ROMSTAGE && CONFIG(NORTHBRIDGE_INTEL_GRANTLEY)
+	/*
+	 * Program the PCH DMI target speed and train the link before DRAM
+	 * initialization, after the PCH DMI misc registers above are set.
+	 */
+	early_pch_init_dmi_gen2();
+#endif
 }
