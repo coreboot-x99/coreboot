@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+#include <arch/cpu.h>
 #include <commonlib/helpers.h>
 #include <console/console.h>
+#include <cpu/intel/grantley/grantley.h>
 #include <device/pci_ops.h>
 #include <device/pciexp.h>
 #include "chip.h"
@@ -77,12 +79,60 @@ static void iio_set_link_caps(unsigned int stack, const u8 *widths,
 	}
 }
 
+/* IIO DFX global function (bus 0, device 6, function 7) */
+#define IIO_DFX_GLOBAL_DEV	PCI_DEV(0, 6, 7)
+#define IIO_TSWCTL1		0x308
+#define IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH	(1 << 1)
+#define IIO_TSWCTL1_DISABLE_RFOFREEZE		(1 << 0)
+#define IIO_TSWCTL1_NP_PF_DISABLE_MASK		0x17c
+#define IIO_TSWCTL0		0x30c
+#define IIO_TSWCTL0_NP_PF_IOU0			(1 << 2)
+
+static bool iio_has_early_np_pf_workaround(void)
+{
+	const u32 signature = cpuid_eax(1);
+
+	return grantley_cpu_model(signature) == GRANTLEY_HASWELL_EP &&
+	       (signature & 0xf) <= 1;
+}
+
+/*
+ * Memory-to-memory DMA write traffic can wedge the Ubox lock FSM and hang
+ * the IIO. Disable completion-buffer write-header squishing and RFO freeze;
+ * the np_pf bits are only needed on Haswell-EP steppings up to B0, where
+ * they work around an IRP hang with read/write conflicts.
+ */
+static void iio_apply_workarounds(void)
+{
+	const bool early = iio_has_early_np_pf_workaround();
+	u32 tswctl1 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1);
+	u32 tswctl0 = pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL0);
+
+	tswctl1 |= IIO_TSWCTL1_DISABLE_CB_WRHDR_SQUISH |
+		   IIO_TSWCTL1_DISABLE_RFOFREEZE;
+	if (early) {
+		tswctl1 |= IIO_TSWCTL1_NP_PF_DISABLE_MASK;
+		tswctl0 |= IIO_TSWCTL0_NP_PF_IOU0;
+	} else {
+		tswctl1 &= ~IIO_TSWCTL1_NP_PF_DISABLE_MASK;
+		tswctl0 &= ~IIO_TSWCTL0_NP_PF_IOU0;
+	}
+
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1, tswctl1);
+	pci_s_write_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL0, tswctl0);
+
+	printk(BIOS_DEBUG, "IIO: tswctl1 %08x tswctl0 %08x\n",
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL1),
+	       pci_s_read_config32(IIO_DFX_GLOBAL_DEV, IIO_TSWCTL0));
+}
+
 void grantley_iio_init(const struct northbridge_intel_grantley_config *cfg)
 {
 	if (!cfg->start_iio_links)
 		return;
 
-	/* The receivers have to be set up before the links start training. */
+	/* The workarounds and receivers have to be set up before the links start training. */
+	iio_apply_workarounds();
 	grantley_iio_phy_init();
 
 	/*
