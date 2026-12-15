@@ -13,6 +13,8 @@
 
 #define OC_MBOX_CMD_VOLTAGE_FREQ_OVR_READ	0x10
 #define OC_MBOX_CMD_VOLTAGE_FREQ_OVR_WRITE	0x11
+#define OC_MBOX_CMD_GET_OC_CAPABILITIES		0x01
+#define OC_MBOX_CAPS_VOLTAGE_OFFSET		BIT(10)
 
 union voltage_freq_override_data {
 	struct __packed {
@@ -40,6 +42,7 @@ enum oc_mailbox_plane {
 	OC_PLANE_SA,
 	OC_PLANE_ANALOG_IO,
 	OC_PLANE_DIGITAL_IO,
+	OC_PLANE_IOD,
 	OC_PLANE_MAX,
 };
 
@@ -50,6 +53,7 @@ static const char *const plane_opt_names[OC_PLANE_MAX] = {
 	[OC_PLANE_SA]		= "oc_undervolt_sa",
 	[OC_PLANE_ANALOG_IO]	= "oc_undervolt_analog_io",
 	[OC_PLANE_DIGITAL_IO]	= "oc_undervolt_digital_io",
+	[OC_PLANE_IOD]		= "oc_undervolt_iod",
 };
 
 static const char *const plane_log_names[OC_PLANE_MAX] = {
@@ -59,6 +63,7 @@ static const char *const plane_log_names[OC_PLANE_MAX] = {
 	[OC_PLANE_SA]		= "sa",
 	[OC_PLANE_ANALOG_IO]	= "analog_io",
 	[OC_PLANE_DIGITAL_IO]	= "digital_io",
+	[OC_PLANE_IOD]		= "iod",
 };
 
 int oc_mailbox_ready(void)
@@ -78,11 +83,11 @@ int oc_mailbox_ready(void)
 	return -1;
 }
 
-u32 oc_mailbox_read(const union oc_mailbox_interface command)
+static int oc_mailbox_read_status(const union oc_mailbox_interface command, u32 *value)
 {
 	if (oc_mailbox_ready() < 0) {
 		printk(BIOS_ERR, "OC mailbox: timeout on wait ready\n");
-		return 0;
+		return -1;
 	}
 
 	union oc_mailbox_msr wr = {
@@ -94,16 +99,26 @@ u32 oc_mailbox_read(const union oc_mailbox_interface command)
 
 	if (oc_mailbox_ready() < 0) {
 		printk(BIOS_ERR, "OC mailbox: timeout on completion\n");
-		return 0;
+		return -1;
 	}
 
 	const union oc_mailbox_msr rd = { .msr = rdmsr(MSR_OC_MAILBOX) };
 	if (rd.interface.cmd_code != 0) {
 		printk(BIOS_ERR, "OC mailbox: command failed with error 0x%02x\n",
 			rd.interface.cmd_code);
-		return 0;
+		return -1;
 	}
-	return rd.data;
+	*value = rd.data;
+	return 0;
+}
+
+u32 oc_mailbox_read(const union oc_mailbox_interface command)
+{
+	u32 value = 0;
+
+	if (oc_mailbox_read_status(command, &value) < 0)
+		return 0;
+	return value;
 }
 
 int oc_mailbox_write(const union oc_mailbox_interface command, u32 data)
@@ -160,6 +175,18 @@ static bool set_plane_undervolt(enum oc_mailbox_plane plane, unsigned int underv
 	printk(BIOS_INFO, "OC mailbox: setting plane %s undervolt to %u mV\n",
 	       plane_log_names[plane], undervolt_mv);
 
+	/* Check whether this domain supports voltage offsets before writing it. */
+	u32 caps = 0;
+	const union oc_mailbox_interface cmd_caps = {
+		.cmd_code = OC_MBOX_CMD_GET_OC_CAPABILITIES,
+		.param1 = plane,
+	};
+	if (oc_mailbox_read_status(cmd_caps, &caps) < 0 || !(caps & OC_MBOX_CAPS_VOLTAGE_OFFSET)) {
+		printk(BIOS_INFO, "OC mailbox: plane %s does not support voltage offsets\n",
+		       plane_log_names[plane]);
+		return false;
+	}
+
 	/* Program voltage offset; leave target/ratio fields at 0. */
 	const union voltage_freq_override_data data = {
 		.voltage_offset = encode_voltage(-(int)undervolt_mv),
@@ -176,7 +203,9 @@ static bool set_plane_undervolt(enum oc_mailbox_plane plane, unsigned int underv
 		.cmd_code = OC_MBOX_CMD_VOLTAGE_FREQ_OVR_READ,
 		.param1 = plane,
 	};
-	const uint32_t readback = oc_mailbox_read(command_rd);
+	u32 readback = 0;
+	if (oc_mailbox_read_status(command_rd, &readback) < 0)
+		return false;
 
 	if (readback != data.raw) {
 		printk(BIOS_WARNING,
@@ -188,8 +217,9 @@ static bool set_plane_undervolt(enum oc_mailbox_plane plane, unsigned int underv
 }
 
 /* HSW/BDW expose 6 planes; SKL-CML expose 5 (no digital_io plane). */
-static const enum oc_mailbox_plane last_plane = CONFIG(HAS_DIGITAL_IO_POWER_DOMAIN) ?
-						OC_PLANE_DIGITAL_IO : OC_PLANE_ANALOG_IO;
+static const enum oc_mailbox_plane last_plane =
+	CONFIG(NORTHBRIDGE_INTEL_GRANTLEY) ? OC_PLANE_IOD :
+	CONFIG(HAS_DIGITAL_IO_POWER_DOMAIN) ? OC_PLANE_DIGITAL_IO : OC_PLANE_ANALOG_IO;
 
 static void oc_mailbox_undervolt(void)
 {
@@ -209,10 +239,12 @@ static void oc_mailbox_undervolt(void)
 		if (set_plane_undervolt(i, undervolt_mv))
 			status |= 1 << i;
 	}
-	if (status == 0)
+	const uint32_t expected = (1U << (last_plane + 1)) - 1;
+
+	if (status == expected)
 		printk(BIOS_INFO, "OC mailbox: all planes programmed successfully\n");
 	else
-		printk(BIOS_ERR, "OC mailbox: plane programming failed, status = 0x%x\n", status);
+		printk(BIOS_INFO, "OC mailbox: programmed planes mask = 0x%x\n", status);
 }
 
 void program_oc_mailbox(void)
