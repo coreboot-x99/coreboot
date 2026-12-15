@@ -296,6 +296,15 @@ void print_iobp(struct pci_dev *sb, volatile uint8_t *rcba)
 	case PCI_DEVICE_ID_INTEL_HM97:
 	case PCI_DEVICE_ID_INTEL_Z97:
 	case PCI_DEVICE_ID_INTEL_H97:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_SUPER:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_PROD:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_C612:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_BASE:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_X99:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_PREMIUM_A:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_X99_A:
+	case PCI_DEVICE_ID_INTEL_WELLSBURG_X99_B:
+		/* Wellsburg reuses the Lynx Point SATA/USB IOBP register set. */
 		iobp_registers = lynxpoint_iobp_registers;
 		iobp_size = ARRAY_SIZE(lynxpoint_iobp_registers);
 		break;
