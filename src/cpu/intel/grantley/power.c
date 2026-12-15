@@ -24,7 +24,16 @@
 #define PLATFORM_INFO_TDP_PROGRAMMABLE	BIT(29)
 #define PKG_POWER_LIMIT_MASK		0x7fff
 #define PKG_POWER_LIMIT_ENABLE		BIT(15)
+#define PKG_POWER_LIMIT_CLAMP		BIT(16)
+#define PKG_POWER_LIMIT_TIME_SHIFT	17
+#define PKG_POWER_LIMIT_TIME_BITS	(0x7fU << PKG_POWER_LIMIT_TIME_SHIFT)
 #define PKG_POWER_LIMIT_LOCK		BIT(31)
+#define PKG_POWER_LIMIT_FIELD_MASK	(PKG_POWER_LIMIT_MASK | PKG_POWER_LIMIT_ENABLE | \
+					 PKG_POWER_LIMIT_CLAMP | PKG_POWER_LIMIT_TIME_BITS)
+/* Reverse-engineered Grantley PPM defaults: 1 s PL1, non-zero PL2 window. */
+#define PKG_POWER_LIMIT_PL1_TIME	0x0a
+#define PKG_POWER_LIMIT_PL2_TIME	0x03 /* Observed firmware default. */
+#define PKG_POWER_LIMIT_PL2_TDP_PERCENT	120 /* Observed firmware default. */
 
 /*
  * Keep the Xeon SP split between per-CPU setup and package handoff, but use
@@ -93,9 +102,9 @@ bool grantley_cpu_pm_supported(void)
 		return (signature & 0xf) >= 2;
 	case GRANTLEY_BROADWELL_EP:
 		/*
-		 * Broadwell-EP exposes the same C/P-state MSRs and PCU mailboxes.
-		 * Keep the Haswell-EP memory PLL policy (SAPM MPLL off stays
-		 * disabled) until a Broadwell-EP DDR power policy is validated.
+		 * Broadwell-EP exposes the same C/P-state MSRs and PCU mailboxes;
+		 * the package-level SAPM and PCU misc policy is selected by model
+		 * and stepping in pcu.c.
 		 */
 		return true;
 	default:
@@ -116,34 +125,73 @@ void grantley_configure_cpu_pm(void)
 	       rdmsr(MSR_POWER_CTL).lo, rdmsr(MSR_MISC_PWR_MGMT).lo);
 }
 
-/* Called once on the BSP before CPL3; preserve active PL1 and all PL2 fields. */
+/*
+ * Called once on the BSP before CPL3. Program the package RAPL limits from
+ * the fused SKU TDP using the observed Grantley PPM policy: PL1 = TDP for 1 s,
+ * PL2 = 120% TDP with the non-zero default window, both enabled and clamped.
+ * Reverse-engineered firmware behavior: these are always programmed when TDP
+ * limits are programmable, including when a previous stage left PL2 or the
+ * time windows uninitialized.
+ */
 void grantley_configure_package_power_limit(void)
 {
+	const uint32_t signature = cpuid_eax(1);
 	msr_t limit = rdmsr(MSR_PKG_POWER_LIMIT);
 	const uint32_t tdp = rdmsr(MSR_PKG_POWER_SKU).lo & PKG_POWER_LIMIT_MASK;
+	uint32_t pl1, pl2, expected_lo, expected_hi;
 
-	printk(BIOS_DEBUG, "Grantley: PKG_POWER_LIMIT=%08x:%08x, SKU TDP raw=%u\n",
-	       limit.hi, limit.lo, tdp);
-	if ((limit.lo & PKG_POWER_LIMIT_ENABLE) && (limit.lo & PKG_POWER_LIMIT_MASK))
-		return;
+	printk(BIOS_DEBUG,
+	       "Grantley: PKG_POWER_LIMIT before=%08x:%08x, SKU TDP raw=%u, CPUID=%08x\n",
+	       limit.hi, limit.lo, tdp, signature);
 
-	if ((limit.hi & PKG_POWER_LIMIT_LOCK) ||
-	    !(rdmsr(MSR_PLATFORM_INFO).lo & PLATFORM_INFO_TDP_PROGRAMMABLE) || !tdp) {
-		printk(BIOS_WARNING, "Grantley: cannot initialize missing PL1; preserving RAPL\n");
+	if (!grantley_cpu_pm_supported()) {
+		printk(BIOS_DEBUG,
+		       "Grantley: RAPL policy not implemented for CPU %08x; preserving\n",
+		       signature);
 		return;
 	}
 
-	/* SKU and limit share RAPL units. Preserve the time window, clamp and PL2. */
-	limit.lo &= ~PKG_POWER_LIMIT_MASK;
-	limit.lo |= tdp | PKG_POWER_LIMIT_ENABLE;
+	if (limit.hi & PKG_POWER_LIMIT_LOCK) {
+		printk(BIOS_WARNING, "Grantley: PKG_POWER_LIMIT is locked; preserving RAPL\n");
+		return;
+	}
+
+	if (!(rdmsr(MSR_PLATFORM_INFO).lo & PLATFORM_INFO_TDP_PROGRAMMABLE) || !tdp) {
+		printk(BIOS_WARNING,
+		       "Grantley: TDP limits are not programmable (TDP raw=%u); preserving RAPL\n",
+		       tdp);
+		return;
+	}
+
+	/* SKU and limit share RAPL units. */
+	pl1 = tdp;
+	pl2 = (tdp * PKG_POWER_LIMIT_PL2_TDP_PERCENT + 50) / 100;
+	if (pl2 > PKG_POWER_LIMIT_MASK)
+		pl2 = PKG_POWER_LIMIT_MASK;
+	if (pl2 < pl1)
+		pl2 = pl1;
+
+	expected_lo = pl1 | PKG_POWER_LIMIT_ENABLE | PKG_POWER_LIMIT_CLAMP |
+		      ((PKG_POWER_LIMIT_PL1_TIME << PKG_POWER_LIMIT_TIME_SHIFT) &
+		       PKG_POWER_LIMIT_TIME_BITS);
+	expected_hi = pl2 | PKG_POWER_LIMIT_ENABLE | PKG_POWER_LIMIT_CLAMP |
+		      ((PKG_POWER_LIMIT_PL2_TIME << PKG_POWER_LIMIT_TIME_SHIFT) &
+		       PKG_POWER_LIMIT_TIME_BITS);
+
+	limit.lo = (limit.lo & ~PKG_POWER_LIMIT_FIELD_MASK) | expected_lo;
+	limit.hi = (limit.hi & ~PKG_POWER_LIMIT_FIELD_MASK) | expected_hi;
 	wrmsr(MSR_PKG_POWER_LIMIT, limit);
 	limit = rdmsr(MSR_PKG_POWER_LIMIT);
-	if ((limit.lo & (PKG_POWER_LIMIT_MASK | PKG_POWER_LIMIT_ENABLE)) !=
-	    (tdp | PKG_POWER_LIMIT_ENABLE)) {
-		printk(BIOS_WARNING, "Grantley: PL1 readback differs, PKG_POWER_LIMIT=%08x:%08x\n",
-		       limit.hi, limit.lo);
+
+	if ((limit.lo & PKG_POWER_LIMIT_FIELD_MASK) != expected_lo ||
+	    (limit.hi & PKG_POWER_LIMIT_FIELD_MASK) != expected_hi) {
+		printk(BIOS_WARNING,
+		       "Grantley: PKG_POWER_LIMIT readback=%08x:%08x, expected fields %08x:%08x\n",
+		       limit.hi, limit.lo, expected_hi, expected_lo);
 		return;
 	}
-	printk(BIOS_DEBUG, "Grantley: initialized PL1 from SKU, PKG_POWER_LIMIT=%08x:%08x\n",
-	       limit.hi, limit.lo);
+	printk(BIOS_DEBUG,
+	       "Grantley: PKG_POWER_LIMIT=%08x:%08x (PL1=%u PL2=%u raw, PL1 time=%#x PL2 time=%#x)\n",
+	       limit.hi, limit.lo, pl1, pl2, PKG_POWER_LIMIT_PL1_TIME,
+	       PKG_POWER_LIMIT_PL2_TIME);
 }

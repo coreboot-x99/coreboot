@@ -117,12 +117,15 @@ static int common_calculate_power_ratio(int tdp, int p1_ratio, int ratio)
 	return power;
 }
 
-static void generate_p_state_entries(int core, int cores_per_package)
+static void generate_p_state_entries(int core, int threads_per_package)
 {
 	int ratio_min, ratio_max, ratio_turbo, ratio_step;
 	int coord_type, power_max, num_entries;
 	int ratio, power, clock, clock_max;
 	bool turbo;
+
+	if (threads_per_package <= 0)
+		threads_per_package = 1;
 
 	coord_type = cpu_get_coord_type();
 	ratio_min = cpu_get_min_ratio();
@@ -154,8 +157,9 @@ static void generate_p_state_entries(int core, int cores_per_package)
 
 	/* Write _PPC with no limit on supported P-state */
 	acpigen_write_PPC_NVS();
-	/* Write PSD indicating configured coordination type */
-	acpigen_write_PSD_package(core, 1, coord_type);
+	/* All logical threads in a package coordinate as one P-state domain. */
+	acpigen_write_PSD_package(core / threads_per_package, threads_per_package,
+				  coord_type);
 
 	/* Add P-state entries in _PSS table */
 	acpigen_write_name("_PSS");
@@ -246,9 +250,9 @@ static void generate_t_state_entries(int core, int cores_per_package)
 	acpigen_write_TSS_package(entries, soc_tss_table);
 }
 
-void grantley_generate_power_states(int core, int cores_per_package)
+void grantley_generate_power_states(int core, int threads_per_package)
 {
 	grantley_generate_c_state_entries();
-	generate_p_state_entries(core, cores_per_package);
-	generate_t_state_entries(core / cores_per_package, cores_per_package);
+	generate_p_state_entries(core, threads_per_package);
+	generate_t_state_entries(core / threads_per_package, threads_per_package);
 }

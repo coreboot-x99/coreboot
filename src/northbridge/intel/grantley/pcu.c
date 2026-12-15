@@ -2,6 +2,7 @@
 
 #include <bootstate.h>
 #include <console/console.h>
+#include <cpu/cpu.h>
 #include <cpu/intel/grantley/grantley.h>
 #include <cpu/intel/grantley/grantley_routing.h>
 #include <delay.h>
@@ -61,15 +62,32 @@ static u8 pcu_mailbox_command(pci_devfn_t pcu, u8 command, u32 *data)
 	return status;
 }
 
-static void configure_sapm(pci_devfn_t pcu)
+static void configure_sapm(pci_devfn_t pcu, uint32_t signature)
 {
+	const enum grantley_cpu model = grantley_cpu_model(signature);
+	const unsigned int stepping = signature & 0xf;
 	const u32 before = pci_s_read_config32(pcu, PCU_SAPMCTL);
 	const u32 mask = PCU_SAPM_MPLL_OFF_ENABLE;
-	const u32 desired = before & ~PCU_SAPM_MPLL_OFF_ENABLE;
+	u32 desired;
 
-	/* Production Haswell-EP and Broadwell-EP keep the memory PLL on. */
 	if (before == UINT32_MAX)
 		die("Grantley: SAPMCTL is inaccessible\n");
+
+	/*
+	 * Reverse-engineered firmware behavior: Haswell-EP C0+ clears the
+	 * MPLL-off enable bit, while Broadwell-EP sets it.
+	 */
+	if (model == GRANTLEY_HASWELL_EP && stepping >= 2) {
+		desired = before & ~PCU_SAPM_MPLL_OFF_ENABLE;
+	} else if (model == GRANTLEY_BROADWELL_EP) {
+		desired = before | PCU_SAPM_MPLL_OFF_ENABLE;
+	} else {
+		printk(BIOS_WARNING,
+		       "Grantley: no SAPM policy for CPU %08x; preserving SAPMCTL\n",
+		       signature);
+		return;
+	}
+
 	if (before != desired) {
 		if (before & PCU_SAPM_LOCK)
 			die("Grantley: incompatible SAPMCTL is already locked\n");
@@ -80,12 +98,31 @@ static void configure_sapm(pci_devfn_t pcu)
 	printk(BIOS_DEBUG, "Grantley: SAPMCTL=%08x -> %08x\n", before, desired);
 }
 
-static void configure_pcu_misc(pci_devfn_t pcu)
+static void configure_pcu_misc(pci_devfn_t pcu, uint32_t signature)
 {
-	const u32 required = PCU_MISC_PL2_SAFETY_NET | PCU_MISC_PKGC_RCOMP_DISABLE;
+	const enum grantley_cpu model = grantley_cpu_model(signature);
+	const unsigned int stepping = signature & 0xf;
+	u32 required = PCU_MISC_PL2_SAFETY_NET;
 	u32 data = 0;
 	u32 desired;
-	u8 status = pcu_mailbox_command(pcu, PCU_MAILBOX_READ_MISC, &data);
+	u8 status;
+
+	if (!(model == GRANTLEY_HASWELL_EP && stepping >= 2) &&
+	    model != GRANTLEY_BROADWELL_EP) {
+		printk(BIOS_WARNING,
+		       "Grantley: no PCU misc policy for CPU %08x; preserving config\n",
+		       signature);
+		return;
+	}
+
+	/*
+	 * Observed firmware behavior: PKGC_RCOMP_DISABLE is set only on
+	 * Haswell-EP C0+.
+	 */
+	if (model == GRANTLEY_HASWELL_EP && stepping >= 2)
+		required |= PCU_MISC_PKGC_RCOMP_DISABLE;
+
+	status = pcu_mailbox_command(pcu, PCU_MAILBOX_READ_MISC, &data);
 
 	/* An older PCU may not implement the command; that is not fatal here. */
 	if (status == PCU_MAILBOX_UNSUPPORTED) {
@@ -98,11 +135,13 @@ static void configure_pcu_misc(pci_devfn_t pcu)
 	}
 
 	/*
-	 * Enable the PL2 safety net and disable the package C-state RCOMP path.
-	 * Production HSX/BDX parts need both while the memory PLL keeps running.
+	 * Enable the PL2 safety net on supported parts; disable the package
+	 * C-state RCOMP path only on Haswell-EP C0+, as observed in the stock
+	 * firmware.
 	 */
 	desired = data | required;
-	printk(BIOS_DEBUG, "Grantley: PCU_MISC_CONFIG=%08x -> %08x\n", data, desired);
+	printk(BIOS_DEBUG, "Grantley: PCU_MISC_CONFIG=%08x -> %08x (required=%08x)\n",
+	       data, desired, required);
 	if (data == desired)
 		return;
 	data = desired;
@@ -163,6 +202,7 @@ static void grantley_bios_init_completion(void *unused)
 	const u8 bus = grantley_uncore_bus();
 	const pci_devfn_t pcu = PCI_DEV(bus, 30, 1);
 	const u32 id = pci_s_read_config32(pcu, PCI_VENDOR_ID);
+	const uint32_t signature = cpuid_eax(1);
 	bool prepare_pm;
 	u32 value;
 
@@ -183,8 +223,8 @@ static void grantley_bios_init_completion(void *unused)
 	prepare_pm = !(value & PCU_RST_CPL3) && grantley_cpu_pm_supported();
 	if (prepare_pm) {
 		grantley_configure_package_power_limit();
-		configure_sapm(pcu);
-		configure_pcu_misc(pcu);
+		configure_sapm(pcu, signature);
+		configure_pcu_misc(pcu, signature);
 	} else if (!(value & PCU_RST_CPL3)) {
 		printk(BIOS_WARNING, "Grantley: native PM is not implemented for this CPU stepping\n");
 	}

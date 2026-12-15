@@ -21,8 +21,21 @@ smm-$(CONFIG_HAVE_SMI_HANDLER) += smm_finalize.c
 
 # No client Haswell power management, SMM relocation or memory-init ABI.
 subdirs-y += ../microcode
-cpu_microcode_bins += $(wildcard 3rdparty/intel-microcode/intel-ucode/06-3f-02)
-cpu_microcode_bins += $(wildcard 3rdparty/intel-microcode/intel-ucode/06-4f-01)
+
+# List the required updates explicitly instead of filtering them through
+# $(wildcard): a missing file must make the common microcode rule fail with
+# the missing path rather than silently producing a partial blob.
+grantley_ucode_dir := 3rdparty/intel-microcode/intel-ucode
+grantley_ucode_caveats_dir := 3rdparty/intel-microcode/intel-ucode-with-caveats
+
+cpu_microcode_bins += $(grantley_ucode_dir)/06-3f-02
+
 # This pinned Intel package keeps BDX updates here because OS late-loading
 # requires special handling. Firmware applies the matching update before OS boot.
-cpu_microcode_bins += $(wildcard 3rdparty/intel-microcode/intel-ucode-with-caveats/06-4f-01)
+# Prefer that copy when it exists: the loader stops at the first newer-revision
+# update, so listing both copies would shadow the caveats entry.
+ifeq ($(wildcard $(grantley_ucode_caveats_dir)/06-4f-01),)
+cpu_microcode_bins += $(grantley_ucode_dir)/06-4f-01
+else
+cpu_microcode_bins += $(grantley_ucode_caveats_dir)/06-4f-01
+endif
