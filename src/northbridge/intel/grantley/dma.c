@@ -15,16 +15,21 @@
 #define DMA_DCA_VERSION_1	0x10
 #define DMA_DCA_TAG_MAP_LOW	0x10
 #define DMA_DCA_TAG_MAP_HIGH	0x14
-#define DMA_DCA_TAG_MAP_SELECT	0x40	/* take this APIC ID bit, not its inverse */
-#define DMA_DCA_TAG_MAP_TAGS	5	/* tags 5 to 7 are hardwired to zero */
+/*
+ * Stock firmware map. Tags 0 to 2 invert APIC ID bits 5 to 7, tags 3 and 4
+ * are literal ones, and tags 5 to 7 are hardwired to zero. This keeps the
+ * tag non-zero for every 8-bit APIC ID.
+ */
+#define DMA_DCA_TAG_MAP_LOW_VALUE	0x01878685
+#define DMA_DCA_TAG_MAP_HIGH_VALUE	0x00000001
+#define DMA_DCA_TAG_MAP_HIGH_MASK	0x000000ff
 
 static void dma_program_dca_tag_map(struct device *dev)
 {
 	struct resource *res;
-	unsigned int tag;
 	u16 dca_offset;
 	u8 version;
-	u64 map = 0;
+	u32 low, high;
 	void *bar;
 
 	res = probe_resource(dev, PCI_BASE_ADDRESS_0);
@@ -45,15 +50,17 @@ static void dma_program_dca_tag_map(struct device *dev)
 		return;
 	}
 
-	for (tag = 0; tag < DMA_DCA_TAG_MAP_TAGS; tag++)
-		map |= (u64)(DMA_DCA_TAG_MAP_SELECT | tag) << (8 * tag);
+	write32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW, DMA_DCA_TAG_MAP_LOW_VALUE);
+	write32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH, DMA_DCA_TAG_MAP_HIGH_VALUE);
 
-	write32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW, (u32)map);
-	write32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH, (u32)(map >> 32));
-
-	if (read32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW) != (u32)map ||
-	    read32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH) != (u32)(map >> 32))
-		printk(BIOS_WARNING, "%s: DCA tag map write did not stick\n", dev_path(dev));
+	low = read32(bar + dca_offset + DMA_DCA_TAG_MAP_LOW);
+	high = read32(bar + dca_offset + DMA_DCA_TAG_MAP_HIGH);
+	if (low != DMA_DCA_TAG_MAP_LOW_VALUE ||
+	    (high & DMA_DCA_TAG_MAP_HIGH_MASK) != DMA_DCA_TAG_MAP_HIGH_VALUE)
+		printk(BIOS_WARNING,
+		       "%s: DCA tag map readback %08x/%08x, expected %08x/%08x\n",
+		       dev_path(dev), low, high, DMA_DCA_TAG_MAP_LOW_VALUE,
+		       DMA_DCA_TAG_MAP_HIGH_VALUE);
 }
 
 /*
@@ -86,6 +93,14 @@ static const unsigned short pci_device_ids[] = {
 	0x2f25, /* Xeon E5 v3 DMA channel 5 */
 	0x2f26, /* Xeon E5 v3 DMA channel 6 */
 	0x2f27, /* Xeon E5 v3 DMA channel 7 */
+	0x6f20, /* Xeon E5 v4 DMA channel 0 */
+	0x6f21, /* Xeon E5 v4 DMA channel 1 */
+	0x6f22, /* Xeon E5 v4 DMA channel 2 */
+	0x6f23, /* Xeon E5 v4 DMA channel 3 */
+	0x6f24, /* Xeon E5 v4 DMA channel 4 */
+	0x6f25, /* Xeon E5 v4 DMA channel 5 */
+	0x6f26, /* Xeon E5 v4 DMA channel 6 */
+	0x6f27, /* Xeon E5 v4 DMA channel 7 */
 	0
 };
 

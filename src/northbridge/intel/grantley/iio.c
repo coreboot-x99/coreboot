@@ -5,6 +5,8 @@
 #include <console/console.h>
 #include <cpu/intel/grantley/grantley.h>
 #include <cpu/intel/grantley/grantley_routing.h>
+#include <device/pci_def.h>
+#include <device/pci_ids.h>
 #include <device/pci_ops.h>
 #include <device/pciexp.h>
 #include "chip.h"
@@ -78,6 +80,62 @@ static void iio_set_link_caps(unsigned int stack, const u8 *widths,
 		       stack, i, first_port + i, widths[i],
 		       pci_s_read_config32(dev, cap + PCI_EXP_LNKCAP));
 	}
+}
+
+/* UBOX misc function on the uncore bus: per-channel device hide registers. */
+#define IIO_UBOX_MISC_DEVFN	PCI_DEV(grantley_uncore_bus(), 16, 7)
+#define IIO_UBOX_DEVHIDE_CH0	0xb0
+#define IIO_UBOX_DEVHIDE(ch)	(IIO_UBOX_DEVHIDE_CH0 + (ch) * 4)
+#define IIO_DMA_DEV		4
+#define IIO_DMA_CHANNELS	8
+#define IIO_DEVHIDE_DMA_BIT	(1U << IIO_DMA_DEV)
+
+static bool iio_dma_channel_present(unsigned int ch)
+{
+	const pci_devfn_t dev = PCI_DEV(0, IIO_DMA_DEV, ch);
+	u16 id;
+
+	if (pci_s_read_config16(dev, PCI_VENDOR_ID) != PCI_VID_INTEL)
+		return false;
+
+	id = pci_s_read_config16(dev, PCI_DEVICE_ID);
+	return (id >= 0x2f20 && id <= 0x2f27) ||
+	       (id >= 0x6f20 && id <= 0x6f27);
+}
+
+/*
+ * Stock firmware defaults to disabling Crystal Beach DMA and hides 04.0-7
+ * through the UBOX misc function (16.7), one register per channel with bit 4
+ * selecting device 4. The PCU 30.3 DEVHIDE array is a different register and
+ * does not hide these functions.
+ */
+static void iio_hide_dma_channels(void)
+{
+	const pci_devfn_t ubox = IIO_UBOX_MISC_DEVFN;
+	unsigned int hidden = 0;
+
+	for (unsigned int ch = 0; ch < IIO_DMA_CHANNELS; ch++) {
+		u32 hide;
+
+		if (!iio_dma_channel_present(ch))
+			continue;
+
+		hide = pci_s_read_config32(ubox, IIO_UBOX_DEVHIDE(ch));
+		hide |= IIO_DEVHIDE_DMA_BIT;
+		pci_s_write_config32(ubox, IIO_UBOX_DEVHIDE(ch), hide);
+
+		if (!(pci_s_read_config32(ubox, IIO_UBOX_DEVHIDE(ch)) &
+		      IIO_DEVHIDE_DMA_BIT)) {
+			printk(BIOS_WARNING,
+			       "IIO: DMA channel %u hide bit did not stick\n", ch);
+			continue;
+		}
+		hidden++;
+	}
+
+	if (hidden)
+		printk(BIOS_DEBUG, "IIO: hid %u DMA channel(s) via UBOX DEVHIDE\n",
+		       hidden);
 }
 
 /* IIO DFX global function (bus 0, device 6, function 7) */
@@ -201,6 +259,8 @@ static void iio_apply_workarounds(void)
 
 void grantley_iio_init(const struct northbridge_intel_grantley_config *cfg)
 {
+	iio_hide_dma_channels();
+
 	if (!cfg->start_iio_links)
 		return;
 
