@@ -79,6 +79,10 @@ struct grantley_uncore_state {
 	size_t cache_total;
 	bool cache_loaded;
 	UINTN cache_pool_mark;		/* pool slot shared by the read parts */
+	bool cache_part_requested;	/* size query for cache_next_part done */
+	int cache_queried_part;
+	int cache_next_part;		/* next part the module must request */
+	bool cache_hob_relocated;	/* HOB list/scratch moved into DRAM */
 };
 
 /* ME UMA interface the memory initializer uses to hand off the ME UMA. */

@@ -50,7 +50,11 @@ static bool inside_dram(uint64_t base, uint64_t size, uint64_t tolm, uint64_t to
 
 static bool outside_dram(uint64_t base, uint64_t size, uint64_t tolm, uint64_t tohm)
 {
-	return base >= tolm && (base + size <= 0x100000000ULL || base >= tohm);
+	if (base < tolm)
+		return false;
+	if (base >= tohm)
+		return true;
+	return base < 0x100000000ULL && size <= 0x100000000ULL - base;
 }
 
 /* Insert sorted; merge with a touching range of the same type. */
@@ -59,10 +63,13 @@ static bool add_range(struct grantley_memory_map *map, uint64_t base,
 {
 	size_t i = 0;
 
+	if (!size || size > UINT64_MAX - base)
+		return false;
 	while (i < map->count && map->ranges[i].base < base)
 		i++;
-	if ((i && map->ranges[i - 1].base + map->ranges[i - 1].size > base) ||
-	    (i < map->count && base + size > map->ranges[i].base))
+	if (i && map->ranges[i - 1].base + map->ranges[i - 1].size > base)
+		return false;
+	if (i < map->count && base + size > map->ranges[i].base)
 		return false;
 	if (i && map->ranges[i - 1].type == type &&
 	    map->ranges[i - 1].base + map->ranges[i - 1].size == base) {
@@ -110,6 +117,74 @@ static bool grantley_hob_next(const EFI_HOB_GENERIC_HEADER *hob, size_t remainin
 		return false;
 	*next = (const EFI_HOB_GENERIC_HEADER *)((const uint8_t *)hob + length);
 	*next_remaining = remaining - length;
+	return true;
+}
+
+/*
+ * Mark the DRAM training-cache scratch region reserved in the validated map.
+ * The module reports it as ordinary RAM; coreboot must not hand it to CBMEM
+ * or later stages before the export is stashed. Fail closed if it is outside
+ * the installed window or not fully covered by one RAM range.
+ */
+static bool reserve_scratch(struct grantley_memory_map *map,
+			    const struct grantley_uncore_state *state)
+{
+	uint64_t start, end, dram_end, rbase, rend;
+	struct grantley_memory_map adjusted = { 0 };
+	bool found = false;
+
+	if (!state->cache_scratch)
+		return true;
+	if (!state->cache_scratch_cap || !state->dram_initialized ||
+	    state->dram_base > UINT64_MAX - state->dram_size)
+		return false;
+	start = (uintptr_t)state->cache_scratch;
+	if (!start ||
+	    state->cache_scratch_cap > UINT64_MAX - start)
+		return false;
+	end = start + state->cache_scratch_cap;
+	dram_end = state->dram_base + state->dram_size;
+	if (start < state->dram_base || end > dram_end)
+		return false;
+
+	rbase = ALIGN_DOWN(start, 4 * KiB);
+	rend = ALIGN_UP(end, 4 * KiB);
+	if (rend < end || rbase > start || rend <= rbase)
+		return false;
+
+	adjusted.smram_base = map->smram_base;
+	adjusted.smram_size = map->smram_size;
+	for (size_t i = 0; i < map->count; i++) {
+		const struct grantley_memory_range *r = &map->ranges[i];
+		const uint64_t range_end = r->base + r->size;
+
+		if (!found && rbase >= r->base && rend <= range_end) {
+			if (r->type == GRANTLEY_MEMORY_RESERVED_RAM) {
+				/* Already reserved; keep the map as is. */
+				return true;
+			}
+			if (r->type != GRANTLEY_MEMORY_RAM)
+				return false;
+			if (rbase > r->base &&
+			    !add_range(&adjusted, r->base, rbase - r->base,
+				       GRANTLEY_MEMORY_RAM))
+				return false;
+			if (!add_range(&adjusted, rbase, rend - rbase,
+				       GRANTLEY_MEMORY_RESERVED_RAM))
+				return false;
+			if (rend < range_end &&
+			    !add_range(&adjusted, rend, range_end - rend,
+				       GRANTLEY_MEMORY_RAM))
+				return false;
+			found = true;
+			continue;
+		}
+		if (!add_range(&adjusted, r->base, r->size, r->type))
+			return false;
+	}
+	if (!found)
+		return false;
+	*map = adjusted;
 	return true;
 }
 
@@ -228,6 +303,8 @@ next_hob:
 			smram_covered = true;
 	}
 	if (!pei_covered || !smram_covered)
+		return EFI_DEVICE_ERROR;
+	if (!reserve_scratch(&result, state))
 		return EFI_DEVICE_ERROR;
 	*map = result;
 	return EFI_SUCCESS;

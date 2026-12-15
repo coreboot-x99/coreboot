@@ -36,15 +36,13 @@ struct grantley_me_uma_ppi {
 /* DRAM Init Done status byte: bit 7 requests Rapid Start, unused here. */
 #define ME_DID_STATUS_MASK		0x0f
 
+#if CONFIG(GRANTLEY_ME_UMA)
 /*
  * An ME that reports an error or runs in debug mode does not use the UMA
  * and never acknowledges DRAM Init Done, so leave it alone.
  */
 static bool me_uma_usable(void)
 {
-	if (!CONFIG(GRANTLEY_ME_UMA))
-		return false;
-
 	union me_hfs hfs = { .raw = pci_read_config32(PCH_ME_DEV, PCI_ME_HFS) };
 
 	if (hfs.error_code != ME_HFS_ERROR_NONE ||
@@ -55,11 +53,19 @@ static bool me_uma_usable(void)
 	}
 	return true;
 }
+#else
+/* The interface stays installed, but without CONFIG_GRANTLEY_ME_UMA it is inert. */
+static bool me_uma_usable(void)
+{
+	return false;
+}
+#endif
 
 static UINT32 EFIAPI me_send_uma_size(EFI_PEI_SERVICES **services, void *ffs_header)
 {
-	if (!CONFIG(GRANTLEY_ME_UMA))
-		return 0;
+#if CONFIG(GRANTLEY_ME_UMA)
+	(void)services;
+	(void)ffs_header;
 
 	intel_early_me_status();
 
@@ -67,55 +73,124 @@ static UINT32 EFIAPI me_send_uma_size(EFI_PEI_SERVICES **services, void *ffs_hea
 		return 0;
 
 	return intel_early_me_uma_size();
+#else
+	(void)services;
+	(void)ffs_header;
+	return 0;
+#endif
 }
 
 static EFI_STATUS EFIAPI me_cpu_replacement_check(EFI_PEI_SERVICES **services,
 	void *ffs_header, UINT8 *force_full_training, UINT8 *next_step)
 {
+	(void)services;
+	(void)ffs_header;
+
 	if (!force_full_training || !next_step)
 		return EFI_INVALID_PARAMETER;
 
 	*next_step = ME_BIOS_ACTION_NONE;
-	if (CONFIG(GRANTLEY_ME_UMA) && intel_early_me_cpu_replacement_check())
+#if CONFIG(GRANTLEY_ME_UMA)
+	if (me_uma_usable() && intel_early_me_cpu_replacement_check())
 		*force_full_training = 1;
-
+#endif
 	return EFI_SUCCESS;
 }
 
 static EFI_STATUS EFIAPI me_config_did_reg(EFI_PEI_SERVICES **services,
 	void *ffs_header, UINT8 init_stat, UINT8 *next_step)
 {
+	(void)services;
+	(void)ffs_header;
+
 	if (!next_step)
 		return EFI_INVALID_PARAMETER;
 
 	*next_step = ME_BIOS_ACTION_NONE;
+#if CONFIG(GRANTLEY_ME_UMA)
 	if (!me_uma_usable())
 		return EFI_SUCCESS;
 
+	const UINT8 did_status = init_stat & ME_DID_STATUS_MASK;
 	/* Any reset the ME requests is performed before this returns. */
-	const int ret = intel_early_me_init_done(init_stat & ME_DID_STATUS_MASK);
+	const int ret = intel_early_me_init_done(did_status);
 	intel_early_me_status();
 
-	*next_step = ret ? ME_BIOS_ACTION_NONE : ME_BIOS_ACTION_CONTINUE;
+	/*
+	 * NOMEM/ERROR do not get a DID ACK and never ask the BIOS to continue;
+	 * leave next_step at DO_NOTHING for those just like an ACK timeout.
+	 */
+	if (!ret && did_status != ME_INIT_STATUS_NOMEM &&
+	    did_status != ME_INIT_STATUS_ERROR)
+		*next_step = ME_BIOS_ACTION_CONTINUE;
+#endif
 	return EFI_SUCCESS;
 }
 
 static EFI_STATUS EFIAPI me_handle_bios_action(EFI_PEI_SERVICES **services,
 					       UINT8 bios_action)
 {
-	return EFI_SUCCESS;
+	(void)services;
+
+#if CONFIG(GRANTLEY_ME_UMA)
+	if (!me_uma_usable()) {
+		printk(BIOS_DEBUG, "ME UMA: ignoring BIOS action %u\n", bios_action);
+		return bios_action == ME_BIOS_ACTION_NONE ?
+			EFI_SUCCESS : EFI_UNSUPPORTED;
+	}
+#endif
+
+	switch (bios_action) {
+	case ME_BIOS_ACTION_NONE:
+		printk(BIOS_DEBUG, "ME UMA: no BIOS action requested\n");
+		return EFI_SUCCESS;
+	case ME_BIOS_ACTION_CONTINUE:
+		printk(BIOS_DEBUG, "ME UMA: BIOS action continue POST\n");
+		return EFI_SUCCESS;
+	default:
+		/* Reset actions are already executed by intel_early_me_init_done(). */
+		printk(BIOS_ERR, "ME UMA: unsupported BIOS action %u\n", bios_action);
+		return EFI_UNSUPPORTED;
+	}
 }
 
 static BOOLEAN EFIAPI me_uma_enabled(EFI_PEI_SERVICES **services)
 {
-	return CONFIG(GRANTLEY_ME_UMA);
+	(void)services;
+	return me_uma_usable();
 }
 
-/* Only needed on S3 and S4 resume, which this platform does not support. */
 static EFI_STATUS EFIAPI me_host_reset_warning(EFI_PEI_SERVICES **services,
 					       void *ffs_header)
 {
-	return EFI_SUCCESS;
+	(void)ffs_header;
+
+#if !CONFIG(GRANTLEY_ME_UMA)
+	return EFI_UNSUPPORTED;
+#else
+	if (!services)
+		return EFI_INVALID_PARAMETER;
+
+	const EFI_PEI_SERVICES **svc = (const EFI_PEI_SERVICES **)services;
+	EFI_BOOT_MODE boot_mode = BOOT_WITH_FULL_CONFIGURATION;
+
+	if (!*svc || !(*svc)->GetBootMode)
+		return EFI_UNSUPPORTED;
+	const EFI_STATUS status = (*svc)->GetBootMode(svc, &boot_mode);
+	if (status != EFI_SUCCESS)
+		return status;
+
+	/* Only S3/S4 resume needs the warning; other boots ignore it. */
+	if (boot_mode != BOOT_ON_S3_RESUME && boot_mode != BOOT_ON_S4_RESUME) {
+		printk(BIOS_DEBUG, "ME UMA: host reset warning ignored (mode %u)\n",
+		       boot_mode);
+		return EFI_SUCCESS;
+	}
+
+	/* This platform has no verified suspend/resume path or stall PPI. */
+	printk(BIOS_ERR, "ME UMA: host reset warning unsupported on resume\n");
+	return EFI_UNSUPPORTED;
+#endif
 }
 
 static struct grantley_me_uma_ppi me_uma_ppi = {
