@@ -8,7 +8,7 @@ func (g grantleymc) Scan(ctx Context, addr PCIDevData) {
 	DevTree = DevTreeNode{
 		Chip:          "northbridge/intel/grantley",
 		MissingParent: "northbridge",
-		Comment:       "Intel Haswell-EP / Broadwell-EP (Grantley LGA2011-3)",
+		Comment:       "Intel " + g.variant + " (Grantley LGA2011-3)",
 		Children: []DevTreeNode{
 			{
 				Chip: "cpu/intel/grantley",
@@ -29,9 +29,16 @@ func (g grantleymc) Scan(ctx Context, addr PCIDevData) {
 				ChildPCIBus:   0,
 				PCISlots: []PCISlot{
 					PCISlot{PCIAddr: PCIAddr{Dev: 0x0, Func: 0}, writeEmpty: true, additionalComment: "Server Host bridge"},
-					PCISlot{PCIAddr: PCIAddr{Dev: 0x1, Func: 0}, writeEmpty: true, additionalComment: "PCIe Root Port 1 (x16 slot)"},
-					PCISlot{PCIAddr: PCIAddr{Dev: 0x2, Func: 0}, writeEmpty: true, additionalComment: "PCIe Root Port 2 (x16 slot)"},
-					PCISlot{PCIAddr: PCIAddr{Dev: 0x3, Func: 0}, writeEmpty: true, additionalComment: "PCIe Root Port 3 (x8 slot)"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x1, Func: 0}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 1"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x1, Func: 1}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 2"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x2, Func: 0}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 3"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x2, Func: 1}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 4"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x2, Func: 2}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 5"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x2, Func: 3}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 6"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x3, Func: 0}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 7"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x3, Func: 1}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 8"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x3, Func: 2}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 9"},
+					PCISlot{PCIAddr: PCIAddr{Dev: 0x3, Func: 3}, writeEmpty: true, additionalComment: "IIO PCIe Root Port 10"},
 					PCISlot{PCIAddr: PCIAddr{Dev: 0x5, Func: 0}, writeEmpty: true, additionalComment: "Address Map / IIO Misc"},
 					PCISlot{PCIAddr: PCIAddr{Dev: 0x5, Func: 1}, writeEmpty: true, additionalComment: "IIO Hot Plug"},
 					PCISlot{PCIAddr: PCIAddr{Dev: 0x5, Func: 2}, writeEmpty: true, additionalComment: "IIO RAS, Error Status"},
@@ -45,7 +52,7 @@ func (g grantleymc) Scan(ctx Context, addr PCIDevData) {
 
 	KconfigSelect["NORTHBRIDGE_INTEL_GRANTLEY"] = ""
 	KconfigSelect["HAVE_ACPI_TABLES"] = ""
-	KconfigSelect["HAVE_ACPI_RESUME"] = ""
+	/* Grantley selects ACPI_S1_NOT_SUPPORTED; it has no S3/S4 resume. */
 
 	DSDTIncludes = append(DSDTIncludes, DSDTInclude{
 		File: "cpu/intel/common/acpi/cpu.asl",
