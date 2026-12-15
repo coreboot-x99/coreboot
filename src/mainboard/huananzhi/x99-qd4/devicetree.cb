@@ -1,6 +1,7 @@
 chip northbridge/intel/grantley # Intel Haswell-EP / Broadwell-EP (Grantley LGA2011-3)
 	register "start_iio_links" = "true"
 	register "vtd_support" = "true"
+	register "disable_pcie_aspm" = "true"
 	register "iou0_bifurcation" = "IIO_BIFURCATE_X16"
 	register "iou1_bifurcation" = "IIO_BIFURCATE_X16"
 	register "iou2_bifurcation" = "IIO_BIFURCATE_X4X4"
