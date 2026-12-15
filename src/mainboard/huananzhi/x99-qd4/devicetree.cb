@@ -13,11 +13,13 @@ chip northbridge/intel/grantley # Intel Haswell-EP / Broadwell-EP (Grantley LGA2
 		ops grantley_pci_domain_ops
 		device pci 00.0 on # Server Host bridge Host bridge
 		end
-		device pci 01.0 on # PCIe Root Port 1 (x16 slot)
+		device pci 01.0 on # PCIe Root Port 1 (x4)
 		end
-		device pci 02.0 on # PCIe Root Port 2 (x16 slot)
+		device pci 01.1 on # PCIe Root Port 2 (x4)
 		end
-		device pci 03.0 on # PCIe Root Port 3 (x8 slot)
+		device pci 02.0 on # PCIe Root Port 3 (x16 slot)
+		end
+		device pci 03.0 on # PCIe Root Port 7 (x16 slot)
 		end
 		device pci 05.0 on # Address Map / IIO Misc
 		end
@@ -96,12 +98,12 @@ chip northbridge/intel/grantley # Intel Haswell-EP / Broadwell-EP (Grantley LGA2
 							device pnp 2e.b on # HW Monitor
 								io  0x60 = 0xa20
 								irq 0x70 = 0
+								end
 							end
 						end
 					end
-				end
 				chip drivers/pc80/tpm
-					device pnp 0c31.0 on end # TPM on the J9A1 header
+					device pnp 0c31.0 on end # TPM2 header (optional module)
 				end
 			end
 			device pci 1f.2 on # SATA Controller (AHCI)
@@ -114,8 +116,6 @@ chip northbridge/intel/grantley # Intel Haswell-EP / Broadwell-EP (Grantley LGA2
 			end
 			device pci 1f.6 off # Thermal
 			end
-		end
-		device pci 01.1 on
 		end
 	end
 end
