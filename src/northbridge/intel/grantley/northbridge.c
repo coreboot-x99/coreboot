@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <bootstate.h>
+#include <cbmem.h>
 #include <commonlib/helpers.h>
 #include <console/console.h>
 #include <device/device.h>
@@ -24,10 +25,15 @@
 #include "platform.h"
 #include "memmap.h"
 #include <southbridge/intel/lynxpoint/pch.h>
+#include <string.h>
 
 #define GRANTLEY_MMIOL_END		0xfc000000ULL
 /* Stock firmware places the 8 KiB VT-d BAR at the top of MMIOL. */
 #define GRANTLEY_VTD_BASE		0xfbffc000
+/* The PCH audio remapping unit is the second page of the VT-d block. */
+#define GRANTLEY_VTD_ISOCH_BASE		(GRANTLEY_VTD_BASE + 4 * KiB)
+#define GRANTLEY_USB_RMRR_SIZE		(8 * KiB)
+#define GRANTLEY_USB_RMRR_CBMEM_ID	0x524d5252 /* "RMRR" */
 #define IIO_VTBAR			0x180
 #define  IIO_VTBAR_EN			(1 << 0)
 #define VTD_ECAP			0x10
@@ -119,11 +125,110 @@ static uintptr_t iio_ioapic_addr(void)
 
 static struct device_operations iio_ioapic_ops;
 
+static bool grantley_is_pch_usb(const struct device *dev)
+{
+	if (!dev || !is_pci(dev) || !dev->enabled)
+		return false;
+	if (dev->upstream->segment_group != 0 || dev->upstream->secondary != 0)
+		return false;
+	return (dev->class >> 8) == PCI_CLASS_SERIAL_USB;
+}
+
+static unsigned long grantley_fill_rmrr(unsigned long current)
+{
+	const struct bus *root = pci_root_bus();
+	struct device *dev = NULL;
+	void *region;
+	uintptr_t base;
+	bool present = false;
+
+	if (!root)
+		return current;
+
+	while ((dev = dev_bus_each_child(root, dev))) {
+		if (grantley_is_pch_usb(dev)) {
+			present = true;
+			break;
+		}
+	}
+	if (!present)
+		return current;
+
+	/*
+	 * Firmware may need a small identity-mapped region for its USB paths.
+	 * coreboot does not keep such a buffer, so reserve a dedicated CBMEM
+	 * region: it stays reserved from the OS and is page aligned.
+	 */
+	region = cbmem_add(GRANTLEY_USB_RMRR_CBMEM_ID, GRANTLEY_USB_RMRR_SIZE);
+	if (!region) {
+		printk(BIOS_WARNING, "Grantley: cannot reserve USB RMRR region\n");
+		return current;
+	}
+	assert(IS_ALIGNED((uintptr_t)region, 4 * KiB));
+	memset(region, 0, GRANTLEY_USB_RMRR_SIZE);
+
+	base = (uintptr_t)region;
+	const unsigned long start = current;
+	current += acpi_create_dmar_rmrr(current, 0, base,
+					 base + GRANTLEY_USB_RMRR_SIZE - 1);
+	dev = NULL;
+	while ((dev = dev_bus_each_child(root, dev))) {
+		if (!grantley_is_pch_usb(dev))
+			continue;
+		current += acpi_create_dmar_ds_pci(current, 0,
+						   PCI_SLOT(dev->path.pci.devfn),
+						   PCI_FUNC(dev->path.pci.devfn));
+	}
+	acpi_dmar_rmrr_fixup(start, current);
+
+	return current;
+}
+
+static unsigned long grantley_fill_atsr(unsigned long current)
+{
+	const unsigned long start = current;
+	unsigned int scopes = 0;
+
+	current += acpi_create_dmar_atsr(current, 0, 0);
+
+	/* The IIO root ports occupy devices 1 through 3 on bus 0. */
+	for (unsigned int dev = 1; dev <= 3; dev++) {
+		for (unsigned int fn = 0; fn <= 3; fn++) {
+			const struct device *rp = pcidev_on_root(dev, fn);
+
+			if (!rp || !rp->enabled || !is_pci_bridge(rp))
+				continue;
+			current += acpi_create_dmar_ds_pci_br(current, 0,
+							     PCI_SLOT(rp->path.pci.devfn),
+							     PCI_FUNC(rp->path.pci.devfn));
+			scopes++;
+		}
+	}
+
+	if (!scopes)
+		return start;
+
+	acpi_dmar_atsr_fixup(start, current);
+	return current;
+}
+
 static unsigned long grantley_fill_dmar(unsigned long current)
 {
-	const unsigned long tmp = current;
+	const struct device *hda = pcidev_on_root(0x1b, 0);
 	struct device *ioapic = NULL;
+	unsigned long tmp;
 
+	if (hda && hda->enabled) {
+		tmp = current;
+		current += acpi_create_dmar_drhd_4k(current, 0, 0,
+						    GRANTLEY_VTD_ISOCH_BASE);
+		current += acpi_create_dmar_ds_pci(current, hda->upstream->secondary,
+						   PCI_SLOT(hda->path.pci.devfn),
+						   PCI_FUNC(hda->path.pci.devfn));
+		acpi_dmar_drhd_fixup(tmp, current);
+	}
+
+	tmp = current;
 	current += acpi_create_dmar_drhd_4k(current, DRHD_INCLUDE_PCI_ALL, 0,
 					    GRANTLEY_VTD_BASE);
 	current += acpi_create_dmar_ds_ioapic_from_hw(current, IO_APIC_ADDR,
@@ -149,6 +254,10 @@ static unsigned long grantley_fill_dmar(unsigned long current)
 	current += acpi_create_dmar_ds_msi_hpet(current, 0, PCH_HPET_PCI_BUS,
 						PCH_HPET_PCI_SLOT, 0);
 	acpi_dmar_drhd_fixup(tmp, current);
+
+	current = grantley_fill_rmrr(current);
+	current = grantley_fill_atsr(current);
+	current += acpi_create_dmar_rhsa(current, GRANTLEY_VTD_BASE, 0);
 
 	return current;
 }
