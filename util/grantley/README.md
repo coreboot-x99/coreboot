@@ -14,10 +14,14 @@ Pulls the four vendor inputs a Grantley port needs out of a stock image:
 | `intelsetup.bin` | `IntelSetup` NVAR variable, the setup structure the PEIM reads |
 
 The module is matched by its user interface section rather than by a file GUID,
-because the GUID is not stable across firmware releases. The variable is
-taken from the last copy in the store, which is the one the board last ran
-with; the store keeps the payload in `IntelSetup`, terminated by a NUL that is
-not part of the structure.
+because the GUID is not stable across firmware releases. Compressed (LZMA)
+GUID-defined sections are unpacked while looking for the module. The variable
+is read by walking each NVAR variable store file in order, skipping deleted
+records and avoiding NVAR copies inside variable payloads such as
+`StdDefaults`; the last live `IntelSetup` record is used. The store keeps the
+payload in `IntelSetup`, terminated by a NUL that is not part of the structure.
+If mirrored stores disagree on `IntelSetup`, the tool prints a warning and
+uses the last copy.
 
 ```
 $ util/grantley/extract_blobs.py --print-regions stock.rom

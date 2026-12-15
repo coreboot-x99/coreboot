@@ -17,7 +17,6 @@
 # instructions themselves.
 
 import argparse
-import lzma
 import re
 import os
 import struct
@@ -28,10 +27,6 @@ import extract_blobs  # noqa: E402
 
 IIO_MODULE_NAME = "IioInit"
 
-SECTION_GUID_DEFINED = 0x02
-# The LZMA section GUID of EDK II, EE4E5898-3914-4259-9D6E-DC7BD79403CF.
-LZMA_SECTION_GUID = bytes.fromhex("98584eee14395942" "9d6edc7bd79403cf")
-
 ENTRY = struct.Struct("<IB3xIII")
 
 # Port numbers of the tables. 15 selects the global DFX function.
@@ -41,12 +36,13 @@ MAX_PORT = 10
 
 # Code patterns. The register allocation differs between builds, so every
 # register operand is a character class.
-LEA_RIP = rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)"
+# lea r64, [rip + disp32]: REX.W with any R/X/B bits, mod=00, r/m=101.
+LEA_RIP = rb"[\x48-\x4f]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)"
 # lea reg, [rip + common]; mov esi, size; mov r9, reg; mov [rax - 0x18], esi
 COMMON = re.compile(LEA_RIP + rb"\xbe(....)\x4c\x8b[\xc8-\xcf]\x89\x70\xe8", re.S)
 # switch (stepping) { case 2: C0; case 1: B0; case 0: A0 }
 STEPPING = re.compile(
-    rb"\x83\xe9\x01\x74.\x83\xf9\x01\x75." +
+    rb"\x83[\xe8-\xef]\x01\x74.\x83[\xf8-\xff]\x01\x75." +
     LEA_RIP + rb"\xbe(....)\xeb." +
     LEA_RIP + rb"\xbe(....)\xeb." +
     LEA_RIP + rb"\xbe(....)", re.S)
@@ -114,18 +110,22 @@ def read_table(pe, offset, size, name):
 
 def decode_dmi_filter(data, start, end):
     """Return the (register, excluded and-mask) pairs the writer allows on port 0."""
+    end = min(end, len(data))
     for match in DMI_FIRST_CMP.finditer(data, start, end):
-        if u32(data, match.start() + 2) >> 20 != 0x120:
+        if match.start() + 6 > end or u32(data, match.start() + 2) >> 20 != 0x120:
             continue
         pos = match.start()
         allowed = []
-        while data[pos] == 0x81 and 0x38 <= data[pos + 1] <= 0x3f:
+        while pos + 6 <= end and data[pos] == 0x81 and \
+                0x38 <= data[pos + 1] <= 0x3f:
             reg = u32(data, pos + 2)
             pos += 6
+            if pos >= end:
+                break
             if data[pos] == 0x74:                       # je allow
                 allowed.append((reg, None))
                 pos += 2
-            elif data[pos] == 0x75 and data[pos + 2] == 0x81 and \
+            elif data[pos] == 0x75 and pos + 5 <= end and data[pos + 2] == 0x81 and \
                     0x78 <= data[pos + 3] <= 0x7f and data[pos + 4] == 4:
                 # jne next; cmp dword [entry + 4], imm32; jne allow
                 allowed.append((reg, u32(data, pos + 5)))
@@ -171,34 +171,30 @@ def extract(pe):
     tables["ctle"] = (target(ctle, 1), u32(data, ctle.start(2)))
 
     # The writer is the function the CTLE table is handed to.
-    call = data.find(b"\xe8", ctle.end(), ctle.end() + 8)
-    if call < 0:
-        raise ValueError("table writer call not found")
-    writer = pe.offset(pe.rva(call + 5) + struct.unpack_from("<i", data, call + 1)[0])
-    allowed = decode_dmi_filter(data, writer, writer + 0x200)
+    writer, allowed = find_writer(data, pe, ctle.end(), min(len(data), ctle.end() + 8))
 
     result = {name: read_table(pe, offset, size, name)
               for name, (offset, size) in tables.items()}
     return result, allowed, tables
 
 
-def iter_leaf_sections(data, start, end):
-    """Yield (type, payload) of the sections of a file, unpacking LZMA sections."""
-    for kind, offset, size in extract_blobs.iter_sections(data, start, end):
-        if kind != SECTION_GUID_DEFINED:
-            yield kind, data[offset:offset + size]
+def find_writer(data, pe, start, end):
+    """Return (offset, allowed) of the writer called after the CTLE table."""
+    pos = start
+    while True:
+        call = data.find(b"\xe8", pos, end)
+        if call < 0:
+            raise ValueError("table writer call not found")
+        pos = call + 1
+        if call + 5 > len(data):
             continue
-        # The header so far is the common one; the GUID-defined header follows.
-        guid = data[offset:offset + 16]
-        data_offset = struct.unpack_from("<H", data, offset + 16)[0]
-        header = 8 if extract_blobs.ffs_size(data[offset - 4:offset - 1]) == \
-            extract_blobs.SECTION_EXTENDED_SIZE else 4
-        payload = data[offset - header + data_offset:offset + size]
-        if guid == LZMA_SECTION_GUID:
-            payload = lzma.decompress(payload, format=lzma.FORMAT_ALONE)
-            yield from iter_leaf_sections(payload, 0, len(payload))
-        else:
-            yield from iter_leaf_sections(data, offset - header + data_offset, offset + size)
+        try:
+            target = pe.offset(pe.rva(call + 5) +
+                               struct.unpack_from("<i", data, call + 1)[0])
+            allowed = decode_dmi_filter(data, target, target + 0x200)
+        except (ValueError, struct.error, IndexError):
+            continue
+        return target, allowed
 
 
 def find_module(image):
@@ -215,8 +211,9 @@ def find_module(image):
         fv_end = fv_start + fv_length
         for ffs_start, ffs_length in extract_blobs.iter_ffs_files(image, fv_start, fv_end):
             body = ffs_start + extract_blobs.FFS_HEADER_SIZE
-            sections = list(iter_leaf_sections(image, body, ffs_start + ffs_length))
-            names = [p.decode("utf-16-le").rstrip("\0") for k, p in sections
+            sections = list(extract_blobs.iter_leaf_sections(
+                image, body, ffs_start + ffs_length))
+            names = [p.decode("utf-16-le", "replace").rstrip("\0") for k, p in sections
                      if k == extract_blobs.SECTION_USER_INTERFACE]
             if IIO_MODULE_NAME not in names:
                 continue

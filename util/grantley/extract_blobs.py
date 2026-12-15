@@ -17,6 +17,7 @@
 
 import argparse
 import hashlib
+import lzma
 import os
 import struct
 import sys
@@ -35,11 +36,17 @@ FFS_HEADER_SIZE = 0x18
 
 SECTION_PE32 = 0x10
 SECTION_USER_INTERFACE = 0x15
+SECTION_GUID_DEFINED = 0x02
 SECTION_EXTENDED_SIZE = 0xFFFFFF
+
+# The LZMA section GUID of EDK II, EE4E5898-3914-4259-9D6E-DC7BD79403CF.
+LZMA_SECTION_GUID = bytes.fromhex("98584eee14395942" "9d6edc7bd79403cf")
 
 # The variable store keeps a trailing NUL after the payload.
 NVAR_SIGNATURE = b"NVAR"
 NVAR_HEADER_SIZE = 0x0B
+NVAR_STATE_OFFSET = 0x09
+NVAR_STATE_DELETED = 0x88
 UNCORE_MODULE_NAME = "UncoreInitPeim"
 SETUP_VARIABLE_NAME = "IntelSetup"
 # the setup structure size built into UncoreInitPeim.
@@ -56,7 +63,8 @@ def ifd_regions(image):
     if len(image) < IFD_SIGNATURE_OFFSET + 4:
         raise ValueError("image is too small to hold a flash descriptor")
     if struct.unpack_from("<I", image, IFD_SIGNATURE_OFFSET)[0] != IFD_SIGNATURE:
-        raise ValueError("image does not start with a flash descriptor")
+        raise ValueError("image does not start with a flash descriptor; "
+                         "a full flash dump is required")
 
     flmap0 = struct.unpack_from("<I", image, 0x14)[0]
     flreg_base = ((flmap0 >> 16) & 0xFF) << 4
@@ -108,8 +116,8 @@ def iter_ffs_files(data, start, end):
         offset = (offset + size + 7) & ~7
 
 
-def iter_sections(data, start, end):
-    """Yield (type, offset, size) of the sections inside an FFS file."""
+def iter_section_headers(data, start, end):
+    """Yield (type, section_start, header_size, size) of an FFS file's sections."""
     offset = start
     while offset + 4 <= end:
         size = ffs_size(data[offset:offset + 3])
@@ -122,15 +130,59 @@ def iter_sections(data, start, end):
             header_size = 8
         if size < header_size or offset + size > end:
             return
-        yield section_type, offset + header_size, size - header_size
+        yield section_type, offset, header_size, size
         offset = (offset + size + 3) & ~3
 
 
+def iter_sections(data, start, end):
+    """Yield (type, offset, size) of the sections inside an FFS file."""
+    for section_type, section_start, header_size, size in iter_section_headers(
+            data, start, end):
+        yield section_type, section_start + header_size, size - header_size
+
+
+def iter_leaf_sections(data, start, end):
+    """Yield (type, payload) of leaf sections, unpacking LZMA GUID sections."""
+    for kind, section_start, header_size, size in iter_section_headers(
+            data, start, end):
+        payload_start = section_start + header_size
+        section_end = section_start + size
+        if kind != SECTION_GUID_DEFINED:
+            yield kind, data[payload_start:section_end]
+            continue
+        if payload_start + 18 > section_end:
+            continue
+        guid = data[payload_start:payload_start + 16]
+        data_offset = struct.unpack_from("<H", data, payload_start + 16)[0]
+        # DataOffset is relative to the beginning of the common section header.
+        body_start = section_start + data_offset
+        if data_offset < header_size or body_start > section_end:
+            raise ValueError("bad GUID-defined section data offset %#x"
+                             % data_offset)
+        if guid == LZMA_SECTION_GUID:
+            try:
+                unpacked = lzma.decompress(data[body_start:section_end],
+                                           format=lzma.FORMAT_ALONE)
+            except lzma.LZMAError as error:
+                raise ValueError("cannot decompress LZMA section: %s" % error)
+            yield from iter_leaf_sections(unpacked, 0, len(unpacked))
+        else:
+            yield from iter_leaf_sections(data, body_start, section_end)
+
+
 def ffs_name(data, start, end):
-    for section_type, offset, size in iter_sections(data, start, end):
+    for section_type, payload in iter_leaf_sections(data, start, end):
         if section_type != SECTION_USER_INTERFACE:
             continue
-        return data[offset:offset + size].decode("utf-16-le").rstrip("\0")
+        return payload.decode("utf-16-le").rstrip("\0")
+    return None
+
+
+def file_name(sections):
+    for section_type, payload in sections:
+        if section_type != SECTION_USER_INTERFACE:
+            continue
+        return payload.decode("utf-16-le", "replace").rstrip("\0")
     return None
 
 
@@ -140,48 +192,72 @@ def find_pe32_image(data, bios_start, bios_end):
         fv_start += bios_start
         fv_end = fv_start + fv_length
         for ffs_start, ffs_length in iter_ffs_files(data, fv_start, fv_end):
-            name = ffs_name(data, ffs_start + FFS_HEADER_SIZE, ffs_start + ffs_length)
+            sections = list(iter_leaf_sections(
+                data, ffs_start + FFS_HEADER_SIZE, ffs_start + ffs_length))
+            name = file_name(sections)
             if name != UNCORE_MODULE_NAME:
                 continue
-            for section_type, offset, size in iter_sections(
-                    data, ffs_start + FFS_HEADER_SIZE, ffs_start + ffs_length):
+            for section_type, payload in sections:
                 if section_type == SECTION_PE32:
-                    return name, data[offset:offset + size]
+                    return name, payload
     return None, None
 
 
+def iter_nvar_stores(data, start, end):
+    """Yield (start, end) of the NVAR variable store files in [start, end)."""
+    for fv_start, fv_length in iter_firmware_volumes(data[start:end]):
+        fv_start += start
+        fv_end = fv_start + fv_length
+        for ffs_start, ffs_length in iter_ffs_files(data, fv_start, fv_end):
+            body = ffs_start + FFS_HEADER_SIZE
+            if data[body:body + len(NVAR_SIGNATURE)] == NVAR_SIGNATURE:
+                yield body, ffs_start + ffs_length
+
+
 def iter_nvar_variables(data, start, end):
-    """Yield (name, payload) for every variable of the NVAR stores in [start, end)."""
-    offset = start
-    while True:
-        offset = data.find(NVAR_SIGNATURE, offset, end)
-        if offset < 0:
-            return
-        record = offset
-        offset += 4
-        total = struct.unpack_from("<H", data, record + 4)[0]
-        name_start = record + NVAR_HEADER_SIZE
-        name_end = data.find(b"\0", name_start, min(name_start + 64, end))
-        if total < NVAR_HEADER_SIZE or name_end < 0 or record + total > end:
-            continue
-        name = data[name_start:name_end].decode("ascii", "replace")
-        if not name.isprintable():
-            continue
-        payload = data[name_end + 1:record + total]
-        yield name, payload
+    """Yield (name, payload) for every live variable of the NVAR stores in [start, end).
+
+    Records are walked in order from the start of each variable store file so
+    that NVAR-looking bytes inside a variable payload (StdDefaults holds a copy
+    of the default variables) are not mistaken for top-level variables.
+    """
+    for store_start, store_end in iter_nvar_stores(data, start, end):
+        offset = store_start
+        while offset + NVAR_HEADER_SIZE <= store_end:
+            if data[offset:offset + len(NVAR_SIGNATURE)] != NVAR_SIGNATURE:
+                break
+            total = struct.unpack_from("<H", data, offset + 4)[0]
+            if total < NVAR_HEADER_SIZE or offset + total > store_end:
+                break
+            name_start = offset + NVAR_HEADER_SIZE
+            name_end = data.find(b"\0", name_start,
+                                 min(name_start + 64, offset + total))
+            if name_end < 0:
+                break
+            record_end = offset + total
+            state = data[offset + NVAR_STATE_OFFSET]
+            offset = record_end
+            if state == NVAR_STATE_DELETED:
+                continue
+            name = data[name_start:name_end].decode("ascii", "replace")
+            if not name or not name.isprintable():
+                continue
+            yield name, data[name_end + 1:record_end]
 
 
 def extract_setup(data, bios_start, bios_end, expected_size):
-    """Return the payload of the last IntelSetup variable of the store."""
+    """Return the payload of the last live IntelSetup variable in the stores."""
     payload = None
     for name, candidate in iter_nvar_variables(data, bios_start, bios_end):
-        if name == SETUP_VARIABLE_NAME:
-            payload = candidate
-    if payload is None:
-        return None
-    # The store terminates the payload with a NUL that is not part of the struct.
-    while len(payload) > expected_size and payload[-1] == 0:
-        payload = payload[:-1]
+        if name != SETUP_VARIABLE_NAME:
+            continue
+        # The store terminates the payload with a NUL that is not part of the struct.
+        while len(candidate) > expected_size and candidate[-1] == 0:
+            candidate = candidate[:-1]
+        if payload is not None and candidate != payload:
+            print("warning: multiple %s variables differ; using the last one"
+                  % SETUP_VARIABLE_NAME, file=sys.stderr)
+        payload = candidate
     return payload
 
 
@@ -195,7 +271,7 @@ def write_blob(path, data):
 def main():
     parser = argparse.ArgumentParser(
         description="Extract Grantley firmware blobs from a stock image.")
-    parser.add_argument("image", help="stock image, or a BIOS region dump")
+    parser.add_argument("image", help="full stock flash image (with flash descriptor)")
     parser.add_argument("-o", "--out", default=".",
                         help="output directory (default: current directory)")
     parser.add_argument("--keep-bios", action="store_true",
