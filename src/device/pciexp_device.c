@@ -616,6 +616,9 @@ static void pciexp_enable_aspm_root_port_only(struct device *root, unsigned int 
 	u16 lnkctl;
 	u32 lnkcap;
 
+	if (root->disable_pcie_aspm)
+		return;
+
 	/* Read root port's ASPM support from Link Capabilities */
 	lnkcap = pci_read_config32(root, root_cap + PCI_EXP_LNKCAP);
 
@@ -653,7 +656,7 @@ static void pciexp_enable_aspm(struct device *root, unsigned int root_cap,
 	u16 lnkctl;
 	u32 devcap;
 
-	if (endp->disable_pcie_aspm)
+	if (root->disable_pcie_aspm || endp->disable_pcie_aspm)
 		return;
 
 	/* Get endpoint device capabilities for acceptable limits */
@@ -951,7 +954,8 @@ void pciexp_scan_bus(struct bus *bus, unsigned int min_devfn,
 	 * If no endpoint is connected and this is a root port, program ASPM
 	 * based on the root port's own capabilities.
 	 */
-	if (!has_children && pcie_is_root_port(bus->dev) && CONFIG(PCIEXP_ASPM)) {
+	if (!has_children && pcie_is_root_port(bus->dev) && CONFIG(PCIEXP_ASPM) &&
+	    !bus->dev->disable_pcie_aspm) {
 		root_cap = pci_find_capability(bus->dev, PCI_CAP_ID_PCIE);
 		if (root_cap)
 			pciexp_enable_aspm_root_port_only(bus->dev, root_cap);

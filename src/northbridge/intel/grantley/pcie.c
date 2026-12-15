@@ -37,6 +37,15 @@ static struct device_operations iio_root_port_ops;
 static struct stopwatch iio_initial_link_deadline;
 static bool iio_initial_link_deadline_set;
 
+static void iio_disable_aspm(struct device *dev)
+{
+	const unsigned int cap = pci_find_capability(dev, PCI_CAP_ID_PCIE);
+
+	dev->disable_pcie_aspm = true;
+	if (cap)
+		pci_and_config16(dev, cap + PCI_EXP_LNKCTL, ~0x3);
+}
+
 static bool iio_link_ready(struct device *rp, unsigned int cap)
 {
 	const u16 lnksta = pci_read_config16(rp, cap + PCI_EXP_LNKSTA);
@@ -154,6 +163,10 @@ static void iio_scan_bridge(struct device *dev)
 {
 	const struct device *domain = dev_get_domain(dev);
 	const struct northbridge_intel_grantley_config *cfg = domain ? domain->chip_info : NULL;
+
+	/* Opt-in from the devicetree: keep CPU root-port ASPM off. */
+	if (cfg && cfg->disable_pcie_aspm)
+		iio_disable_aspm(dev);
 
 	/*
 	 * A board that starts the links has to wait for them somewhere; boards that

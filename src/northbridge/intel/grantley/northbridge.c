@@ -218,10 +218,14 @@ static void grantley_vtd_set_coherency(void *unused)
 
 BOOT_STATE_INIT_ENTRY(BS_DEV_INIT, BS_ON_EXIT, grantley_vtd_set_coherency, NULL);
 
+static bool grantley_disable_pcie_aspm;
+
 void soc_fill_fadt(acpi_fadt_t *fadt)
 {
 	fadt->flags &= ~ACPI_FADT_APIC_CLUSTER;
 	fadt->flags |= ACPI_FADT_APIC_PHYSICAL;
+	if (CONFIG(NORTHBRIDGE_INTEL_GRANTLEY) && grantley_disable_pcie_aspm)
+		fadt->iapc_boot_arch |= ACPI_FADT_NO_PCIE_ASPM_CONTROL;
 }
 
 static unsigned long grantley_write_acpi_tables(const struct device *dev,
@@ -348,6 +352,8 @@ static const struct pci_driver iio_ioapic_driver __pci_driver = {
 static void grantley_init(void *chip_info)
 {
 	const struct northbridge_intel_grantley_config *cfg = chip_info;
+
+	grantley_disable_pcie_aspm = cfg->disable_pcie_aspm;
 
 	/* The uncore initializer leaves VT-d off; IIO late init would enable it. */
 	if (cfg->vtd_support)

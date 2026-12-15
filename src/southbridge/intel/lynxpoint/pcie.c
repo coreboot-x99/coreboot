@@ -10,6 +10,7 @@
 #include <device/pciexp.h>
 #include <device/pci_ids.h>
 #include <device/pci_ops.h>
+#include <northbridge/intel/grantley/chip.h>
 #include "iobp.h"
 #include "pch.h"
 #include <southbridge/intel/common/gpio.h>
@@ -17,6 +18,19 @@
 #include "chip.h"
 
 #define MAX_NUM_ROOT_PORTS 8
+
+static bool pcie_aspm_disabled(const struct device *dev)
+{
+	if (!CONFIG(NORTHBRIDGE_INTEL_GRANTLEY))
+		return false;
+
+	const struct device *domain = dev_get_domain(dev);
+	if (!domain || !domain->chip_info)
+		return false;
+
+	return ((const struct northbridge_intel_grantley_config *)domain->chip_info)
+		->disable_pcie_aspm;
+}
 
 struct root_port_config {
 	/* RPFN is a write-once register so keep a copy until it is written */
@@ -663,6 +677,10 @@ static void pch_pcie_early(struct device *dev)
 	if (config && (config->pcie_port_force_aspm & (1 << (rp - 1))))
 		do_aspm = 1;
 
+	/* Stock firmware keeps ASPM off except on the NIC root port. */
+	if (pcie_aspm_disabled(dev) && rp != 3)
+		do_aspm = 0;
+
 	printk(BIOS_DEBUG, "PCIe Root Port %d ASPM is %sabled\n",
 	       rp, do_aspm ? "en" : "dis");
 
@@ -810,6 +828,14 @@ static void pch_pcie_early(struct device *dev)
 static void pch_pcie_init(struct device *dev)
 {
 	printk(BIOS_DEBUG, "Initializing PCH PCIe bridge.\n");
+
+	if (pcie_aspm_disabled(dev) && root_port_number(dev) != 3) {
+		const unsigned int cap = pci_find_capability(dev, PCI_CAP_ID_PCIE);
+
+		dev->disable_pcie_aspm = true;
+		if (cap)
+			pci_and_config16(dev, cap + PCI_EXP_LNKCTL, ~0x3);
+	}
 
 	/* Enable SERR */
 	pci_or_config16(dev, PCI_COMMAND, PCI_COMMAND_SERR);
