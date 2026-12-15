@@ -14,6 +14,7 @@ config BOARD_SPECIFIC_OPTIONS
 	select DRIVERS_OPTION_CFR_ENABLED if PAYLOAD_EDK2 && SMMSTORE
 	select HAVE_ACPI_TABLES
 	select INTEL_OC_MAILBOX_ENABLE_UNDERVOLTING
+	select MAINBOARD_HAS_TPM2
 	select MEMORY_MAPPED_TPM
 	select WELLSBURG_DISABLE_SSATA
 
@@ -26,9 +27,14 @@ config MAINBOARD_PART_NUMBER
 config BOOTBLOCK_CONSOLE
 	default y
 
-# A single-socket desktop board: the HEDT platform type.
+# Use the server/CRB platform type: the HEDT types (0x13-0x15) force
+# the memory initializer's ECC check option off.
 config GRANTLEY_PLATFORM_TYPE
-	default 0x13
+	default 0x0
+
+# Request ECC_EN explicitly in IntelSetup when the fitted DIMM supports it.
+config GRANTLEY_ECC_POLICY
+	default 1
 
 config GRANTLEY_INTELSETUP_SERIAL_LEVEL_OFFSET
 	default 0x2d6

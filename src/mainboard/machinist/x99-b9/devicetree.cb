@@ -32,7 +32,7 @@ chip northbridge/intel/grantley
 			register "gen3_dec" = "LPC_IO(0xca0, 0x10)"
 			register "gen4_dec" = "LPC_IO(0x600, 0x20)"
 			register "gpe0_en_1" = "0x202"
-			register "sata_port_map" = "0x07"
+			register "sata_port_map" = "0x3f"
 
 			device pci 14.0 on end # xHCI Controller
 			device pci 16.0 on end # MEI 1
@@ -73,6 +73,7 @@ chip northbridge/intel/grantley
 			device pci 1f.2 on end # SATA Controller (AHCI)
 			device pci 1f.3 on end # SMBus Controller
 			device pci 1f.5 off end # SATA Controller (Legacy)
+			device pci 1f.6 on end # Thermal Subsystem
 		end
 	end
 end
