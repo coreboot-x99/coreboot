@@ -328,6 +328,8 @@ static EFI_STATUS EFIAPI grantley_get_variable(
 		CONFIG_GRANTLEY_INTELSETUP_SERIAL_LEVEL_OFFSET;
 	const size_t fast_boot_offset =
 		CONFIG_GRANTLEY_INTELSETUP_FAST_BOOT_COLD_OFFSET;
+	const size_t ecc_offset =
+		CONFIG_GRANTLEY_INTELSETUP_ECC_OFFSET;
 	struct grantley_uncore_state *state = grantley_get_uncore_state();
 
 	if (!state || !ppi || !variable_name || !vendor_guid || !data_size)
@@ -366,6 +368,11 @@ static EFI_STATUS EFIAPI grantley_get_variable(
 	if (CONFIG(CACHE_MRC_SETTINGS) && fast_boot_offset &&
 	    fast_boot_offset < state->setup_size)
 		((uint8_t *)data)[fast_boot_offset] = 1; /* enabled */
+
+	/* EccSupport in IntelSetup: 0 = ECC_DIS, 1 = ECC_EN, 2 = unchanged. */
+	if (CONFIG_GRANTLEY_ECC_POLICY != 2 && ecc_offset &&
+	    ecc_offset < state->setup_size)
+		((uint8_t *)data)[ecc_offset] = CONFIG_GRANTLEY_ECC_POLICY;
 
 	*data_size = state->setup_size;
 	if (attributes)
@@ -685,7 +692,10 @@ static EFI_STATUS grantley_init_platform_info_hob(struct grantley_uncore_state *
 	*(uint16_t *)(data + 0x1a) = 0;
 	/* ExtendedInfoValid = 1 at offset 0x2c */
 	data[0x2c] = 1;
-	/* BoardId: the module loads platformType straight from this byte. */
+	/*
+	 * BoardId: the module loads platformType straight from this byte.
+	 * HEDT types force ECC off, so the board must pick a server/CRB type.
+	 */
 	data[0x46] = CONFIG_GRANTLEY_PLATFORM_TYPE;
 	/* MemTsegSize at offset 0x85 */
 #if CONFIG(SMM_TSEG)

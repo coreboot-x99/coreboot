@@ -89,10 +89,35 @@ config GRANTLEY_PLATFORM_TYPE
 	default 0x0
 	help
 	  EFI_PLATFORM_TYPE the memory initializer is told it runs on, stored as
-	  BoardId in the PlatformInfo HOB. It selects the QPI EPARAM tables and,
-	  for the HEDT values 0x13-0x15, clears the ECC policy outright, so a
-	  server board must not inherit a HEDT type. The 2-socket CRB reference
-	  value is 0x00; 0x13 is the single-socket HEDT type.
+	  BoardId in the PlatformInfo HOB. It selects the QPI EPARAM tables and
+	  the per-platform memory topology. The 2-socket server CRB reference
+	  value is 0x00 (the safe default). HEDT values 0x13-0x15 force the ECC
+	  check option off in the observed memory initialization path, and 0x13
+	  with TypeRevisionId 0 (HEDT_FAB1) also clears CA parity, so a board
+	  that relies on ECC must not use a HEDT type.
+
+config GRANTLEY_ECC_POLICY
+	int "IntelSetup ECC policy override (0=disable, 1=enable, 2=leave payload)"
+	depends on HAVE_INTEL_UNCORE_BIN
+	range 0 2
+	default 2
+	help
+	  Overrides the EccSupport byte in the IntelSetup payload served to
+	  UncoreInitPeim: 0 = ECC_DIS, 1 = ECC_EN, 2 = leave the board payload
+	  unchanged. The known 6090-byte payloads carry 2 (ECC_AUTO), which the
+	  module resolves to ECC_EN because ECC_DEFAULT is ECC_EN. ECC_EN still
+	  lets the module disable ECC when the CPU fuse or an installed DIMM
+	  does not support it. This override cannot compensate for a HEDT
+	  GRANTLEY_PLATFORM_TYPE, which forces ECC off afterwards.
+
+config GRANTLEY_INTELSETUP_ECC_OFFSET
+	hex
+	depends on HAVE_INTEL_UNCORE_BIN
+	default 0x11ff
+	help
+	  Offset of EccSupport in the board's IntelSetup payload. 0x11ff is
+	  verified for the 6090-byte payloads on both current boards. Set to 0
+	  when the payload layout is unknown so no byte is written.
 
 config GRANTLEY_ME_UMA
 	bool "Hand the ME UMA over to the ME during memory init"

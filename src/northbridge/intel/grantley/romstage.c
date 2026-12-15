@@ -21,11 +21,6 @@
 #include "platform.h"
 #include "memmap.h"
 
-bool __weak mainboard_get_board_identity(struct grantley_board_identity *identity)
-{
-	return false;
-}
-
 /* Static CAR storage for PEI runner services and HOB list */
 static struct grantley_uncore_state uncore_state;
 static uint8_t pei_pool[64 * 1024] __aligned(16);
@@ -91,14 +86,6 @@ void mainboard_romstage_entry(void)
 		if (setup)
 			printk(BIOS_INFO, "Grantley: IntelSetup %zu bytes from CBFS\n",
 			       setup_size);
-
-		struct grantley_board_identity identity = { 0 };
-		if (mainboard_get_board_identity(&identity)) {
-			status = grantley_pei_set_board_identity(&uncore_state,
-				identity.board_id, identity.policy_revision);
-			if (status != EFI_SUCCESS)
-				die("Grantley: PlatformInfo board identity failure\n");
-		}
 
 		post_code(0x35);
 		printk(BIOS_INFO, "Grantley: launching UncoreInitPeim memory training...\n");
