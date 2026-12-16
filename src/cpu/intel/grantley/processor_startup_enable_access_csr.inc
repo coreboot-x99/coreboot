@@ -71,7 +71,7 @@
 
 .Luse_default_cfg_scheme:
 	/* Set cold reset flow entered flag */
-	orl	$0x10, %ebx
+	orl	$(1 << 4), %ebx
 	WRITE_PCI_DWORD_LEGACY
 
 	/* TODO: 8-socket systems use different values */
@@ -91,8 +91,102 @@
 	cmpb	$0, %cl
 	je	.Lwrite_cfg_scheme
 
-	/* TODO: swap values for non-zero legacy socket */
-	jmp	.Lenable_access_csr_fatal_error
+	/* Swap values for non-zero legacy socket */
+	/* Adjust MMCFG target list */
+	movd	%xmm2, %eax
+	andl	$(~0xff000000), %eax
+	movl	%eax, %ebx
+
+	/* Shift = Socket ID * 3 bits per field */
+	addb	%ch, %cl
+	addb	%ch, %cl
+#if CONFIG_MAX_SOCKET > 4
+	movl	$0x07, %edx
+#else
+	/*
+	 * In 4-socket configurations, each node uses 2 node fields.
+	 * So we have to multiply by 2 on top of the initial x3.
+	 */
+	addb	%ch, %cl
+	addb	%ch, %cl
+	addb	%ch, %cl
+	movl	$0x3f, %edx
+#endif
+	shrl	%cl, %ebx
+	andl	%edx, %ebx
+	orl	%ebx, %eax
+	shll	%cl, %edx
+	notl	%edx
+	andl	%edx, %eax
+	movd	%eax, %xmm2
+
+	/* Adjust IIO buses */
+	movb	%ch, %cl
+	cmpb	$3, %cl
+	jg	.Lget_socket4_7_iio_bus
+	movd	%xmm4, %eax
+	jmp	.Lswap_iio_bus
+.Lget_socket4_7_iio_bus:
+	movd	%xmm6, %eax
+	subb	$4, %cl
+.Lswap_iio_bus:
+	movl	%eax, %ebx
+	/* Multiply by 8 to get corresponding byte offset */
+	shlb	$3, %cl
+	movl	$0xff, %edx
+	shll	%cl, %edx
+	notl	%edx
+	/* Default IIO bus for socket 0 is always 0 */
+	andl	%edx, %eax
+	cmpb	$3, %ch
+	jg	.Lupdate_skt4_7_iio_bus
+	jmp	.Lupdate_offset0_iio_bus
+.Lupdate_skt4_7_iio_bus:
+	movd	%eax, %xmm6
+	movd	%xmm4, %eax
+.Lupdate_offset0_iio_bus:
+	shrl	%cl, %ebx
+	andl	$0xff, %ebx
+	movb	%bl, %al
+	movd	%eax, %xmm4
+
+	/* Adjust uncore buses */
+	movb	%ch, %cl
+	cmpb	$3, %cl
+	jg	.Lget_socket4_7_uncore_bus
+	movd	%xmm5, %eax
+	jmp	.Lswap_uncore_bus
+.Lget_socket4_7_uncore_bus:
+	movd	%xmm7, %eax
+	subb	$4, %cl
+.Lswap_uncore_bus:
+	movl	%eax, %ebx
+	shlb	$3, %cl
+	movl	$0xff, %edx
+	shll	%cl, %edx
+	notl	%edx
+	andl	%edx, %eax
+
+	/* Get default socket 0 uncore bus number */
+#if CONFIG_MAX_SOCKET > 4
+	movl	$0x1f, %edx
+#else
+	movl	$0x3f, %edx
+#endif
+	shll	%cl, %edx
+	orl	%edx, %eax
+	cmpb	$3, %ch
+	jg	.Lupdate_skt4_7_uncore_bus
+	jmp	.Lupdate_offset0_uncore_bus
+.Lupdate_skt4_7_uncore_bus:
+	movd	%eax, %xmm7
+	movd	%xmm5, %eax
+.Lupdate_offset0_uncore_bus:
+	shrl	%cl, %ebx
+	andl	$0xff, %ebx
+	movb	%bl, %al
+	movd	%eax, %xmm5
+	jmp	.Lwrite_cfg_scheme
 
 .Lcalculate_cfg_scheme:
 	movl	$CSR_LEGACY_BIOS_SCRATCHPAD(2), %eax
