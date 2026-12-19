@@ -34,6 +34,7 @@
 #define LOCAL_APIC_BASE			0xfee00000
 
 #define MSR_POWER_CTL			0x1fe
+#define MSR_OVER_CLOCK_PLL_RATIO	0x61e
 
 #define VCODE_API_DELAY_COUNT		0x1000
 
@@ -70,12 +71,12 @@
 
 /*
  * Defines for MMCONF accesses
- * NOTE: Bus parameter is unused because it needs to be set correctly at runtime
+ * NOTE: Bus parameter needs to be set correctly at runtime
  */
 #define GRANTLEY_MMCFG(bus, dev, fn, reg) \
-	(((0) << 20) | ((dev) << 15) | ((fn) << 12) | (reg))
+	(((bus) << 20) | ((dev) << 15) | ((fn) << 12) | (reg))
 
-#define CSR_EMULATION_FLAG_UBOX				GRANTLEY_MMCFG(1, 16, 5, 0xb0)
+#define CSR_EMULATION_FLAG_UBOX				GRANTLEY_MMCFG(!1, 16, 5, 0xb0)
 #define CSR_CPUNODEID_UBOX				GRANTLEY_MMCFG(1, 16, 5, 0x40)
 #define CSR_CPU_BUS_NUMBER_PCU2				GRANTLEY_MMCFG(1, 30, 2, 0x40)
 #define CSR_SYSTEMSEMAPHORE0				GRANTLEY_MMCFG(1, 16, 7, 0xa8)
@@ -87,16 +88,20 @@
 
 #define CSR_SAD_TARGET_CBO				GRANTLEY_MMCFG(1, 15, 5, 0xf0)
 
+/* Sticky Scratchpad Registers */
 #define CSR_BIOS_STICKY_SCRATCHPAD(n)			GRANTLEY_MMCFG(1, 16, 7, 0x40 + (n) * 4)
+
+/* Non-sticky Scratchpad Registers */
 #define CSR_BIOS_NONSTICKY_SCRATCHPAD(n)		GRANTLEY_MMCFG(1, 16, 7, 0x60 + (n) * 4)
+#define SR_PBSP_CHECKIN_CSR				CSR_BIOS_NONSTICKY_SCRATCHPAD(2)
 
 #define CSR_BIOS_MAILBOX_INTERFACE_PCU			GRANTLEY_MMCFG(1, 30, 1, 0x90)
 
 #define CSR_CAPID1_HSX_BDX				GRANTLEY_MMCFG(1, 30, 3, 0x88)
 #define CSR_CAPID4_HSX_BDX				GRANTLEY_MMCFG(1, 30, 3, 0x94)
 
-#define CSR_VCU_MAILBOX_INTERFACE			GRANTLEY_MMCFG(1, 31, 0, 0x40)
-#define CSR_VCU_MAILBOX_DATA				GRANTLEY_MMCFG(1, 31, 0, 0x44)
+#define CSR_VCU_MAILBOX_INTERFACE			GRANTLEY_MMCFG(!1, 31, 0, 0x40)
+#define CSR_VCU_MAILBOX_DATA				GRANTLEY_MMCFG(!1, 31, 0, 0x44)
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
