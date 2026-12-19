@@ -1,6 +1,8 @@
 ## SPDX-License-Identifier: GPL-2.0-only
 
 bootblock-y += cache_as_ram.S
+bootblock-y += processor_startup_core.S
+bootblock-y += processor_startup_uncore.S
 bootblock-y += ../car/bootblock.c
 # Grantley clears MTRR_DEF_TYPE[EN|FIX_EN] and continues (stock SEC
 # behavior) instead of reset+HLT; see car_early_reset.S for the evidence.

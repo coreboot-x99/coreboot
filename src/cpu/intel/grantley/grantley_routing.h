@@ -33,6 +33,8 @@
 #define MSR_XAPIC_BASE			0x1b
 #define LOCAL_APIC_BASE			0xfee00000
 
+#define MSR_POWER_CTL			0x1fe
+
 #define VCODE_API_DELAY_COUNT		0x1000
 
 #define GRANTLEY_CF8(bus, dev, fn, reg) \

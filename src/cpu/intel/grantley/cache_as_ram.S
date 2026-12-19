@@ -111,11 +111,6 @@ end_microcode_update:
 	rep	stosb
 
 	/* Set up the C stack, including padding for the three arguments. */
-#include "processor_startup_late.inc"
-	startup_uncore_base
-	processor_workaround
-	txt_init
-	setup_processor_checkin_data
 
 	/* Setup the stack. */
 	mov	$_ecar_stack, %esp
@@ -124,7 +119,8 @@ end_microcode_update:
 	the pushes below. */
 	andl	$0xfffffff0, %esp
 
-	call PostNemUncoreInit
+	call txt_init
+	call post_nem_uncore_init
 
 #if ENV_X86_64
 	setup_longmode $PML4E

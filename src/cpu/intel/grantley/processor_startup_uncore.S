@@ -1,55 +1,47 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
-.macro processor_workaround
+#include <cpu/intel/grantley/grantley_routing.h>
+#include <cpu/x86/post_code.h>
+
+.code32
+.section .text
+
+.global processor_workaround
+processor_workaround:
 	/* The PROCHOT workaround is specific to Haswell-EP A0. Never infer
 	 * engineering-sample register compatibility from family ordering.
 	 */
+	pusha
 	movl	$1, %eax
 	cpuid
-	cmpl	$HASWELL_EP_FAMILY, %eax
+	cmpl	$CPUID_HSX_EP_A0, %eax
 	jne	.Ldone_hsx_wa
-	movl	$0x1fc, %ecx
+	movl	$MSR_POWER_CTL, %ecx
 	rdmsr
 	orl	$((1 << 21) | 1), %eax
 	wrmsr
 .Ldone_hsx_wa:
-.endm
-
-#define TXT_PUBLIC_BASE		0xfed30000
-#define TPM_STATUS_REG_ADDR	0xfed40000
-#define MSR_LT_UNLOCK_MEMORY	0x2e6
-
-.macro txt_init
-	/* TXT memory unlock is permitted only with SMX and this package's
-	 * TXT status bit asserted. An absent MMIO register is not permission.
-	 * The TPM status read must precede the memory-unlock MSR write.
-	 */
-	/* Check LTSX support */
-	movl	$1, %eax
-	cpuid
-	testl	$(1 << 6), %ecx
-	jz	.Ltxt_init_exit
-	movl	(TXT_PUBLIC_BASE + 0x10), %eax
-	cmpl	$0xffffffff, %eax
-	je	.Ltxt_init_exit
-	testl	$1, %eax
-	jz	.Ltxt_init_exit
-	movl	TPM_STATUS_REG_ADDR, %eax
-	movl	$MSR_LT_UNLOCK_MEMORY, %ecx
-	xorl	%eax, %eax
-	xorl	%edx, %edx
-	wrmsr
-.Ltxt_init_exit:
-.endm
+	popa
+	ret
 
 #define MSR_OVER_CLOCK_PLL_RATIO 0x61e
 
-.macro setup_processor_checkin_data
+.global setup_processor_checkin_data
+setup_processor_checkin_data:
 	/* Publish the package BSP ABI consumed by Uncore: check-in bit 0,
 	 * OC PLL ratio [3:2], initial APIC ID [23:8], stepping [30:27].
 	 * All other scratch fields survive. No OC-capability means MSR 61e
 	 * is not readable, not merely that its result should be ignored.
 	 */
+	pusha
+
+	movl	$0x300, %ecx
+	rdmsr
+	andl	$0xff00, %eax
+	shll	$12, %eax
+	orl	$GRANTLEY_ECAM_BASE, %eax
+	movl	%eax, %ebp
+
 	movl	$1, %eax
 	cpuid
 	andl	$15, %eax
@@ -100,4 +92,37 @@
 	hlt
 	jmp	.Lstartup_post_halt
 .Lstartup_post_ready:
-.endm
+	popa
+	ret
+
+.global post_nem_uncore_init
+post_nem_uncore_init:
+	pusha
+
+	call processor_workaround
+	call setup_processor_checkin_data
+
+	/* Get local socket ID */
+	movd	%xmm2, %ecx
+	shrl	$24, %ecx
+	/* Get SBSP socket ID */
+	movd	%xmm1, %eax
+	andb	$7, %al
+	/* Check if we are the SBSP */
+	cmpb	%al, %cl
+	jz	i_am_sbsp
+
+	/* Push before overwriting */
+	push	%ecx
+
+	/* Clear BSP flag in MSR */
+	movl	$MSR_XAPIC_BASE, %ecx
+	rdmsr
+	andl	$~(1 << 8), %eax
+	wrmsr
+
+	call	await_synch
+
+i_am_sbsp:
+	popa
+	ret
