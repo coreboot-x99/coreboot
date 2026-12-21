@@ -22,12 +22,9 @@ bootblock_pre_c_entry:
 	jmp	check_mtrr /* Check if CPU properly reset */
 
 cache_as_ram:
-	early_uncore_init
+	CALL_MMX3 early_uncore_init
 
 	post_code(POSTCODE_BOOTBLOCK_CAR)
-
-#include "processor_startup_enable_access_csr.inc"
-	enable_access_csr
 
 #if CONFIG(MICROCODE_UPDATE_PRE_RAM)
 	/* Apply the matching update before enabling caches or entering NEM. */
@@ -37,9 +34,8 @@ cache_as_ram:
 end_microcode_update:
 #endif
 
-#include "processor_startup_mid.inc"
-	mid_uncore_init
-	pre_nem_uncore_init
+	CALL_MMX3 mid_uncore_init
+	CALL_MMX3 pre_nem_uncore_init
 
 #include <cpu/intel/car/non-evict/mtrr_setup.inc>
 

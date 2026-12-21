@@ -3,8 +3,180 @@
 #include <cpu/intel/grantley/grantley_routing.h>
 #include <cpu/x86/post_code.h>
 
+#include "early_startup.inc"
+
 .code32
 .section .text
+
+/**********************************************************************************************/
+
+.global early_uncore_init
+early_uncore_init:
+	/* Enable FXSAVE and unmasked SIMD exception support (CR4.OSFXSR |
+	 * OSXMMEXCPT).  The stock SEC enables these before any IO or C code;
+	 * the Uncore PEIM uses XMM registers and would fault without them. */
+	movl	%cr4, %eax
+	orl	$((1 << 9) | (1 << 10)), %eax
+	movl	%eax, %cr4
+
+	/* Program the early SAD I/O and MMIO target lists via CF8/CFC. */
+	/* Set LOCKCONTROL.LockDisable (1:16.5:0x50 bit 0). */
+	movl	$CSR_LEGACY_LOCKCONTROL, %eax
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	inl	%dx, %eax
+	orl	$1, %eax
+	outl	%eax, %dx
+
+	/* 2. Route IO Target List to Legacy Node (1:15.5:0xe0 = IOPORT_TARGET_LIST).
+	 * Only offsets 0x00-0xff are reachable through CF8/CFC; the 0x7df0/0x7de0/
+	 * 0x7de8 values below are devfn 0x7d (dev 15/fn 5) plus the register
+	 * offset in the low byte, matching the CSR_LEGACY_*_CBO register naming. */
+	movl	$CSR_LEGACY_SAD_TARGET_CBO, %eax	/* 1:15.5:0xf0 SAD_TARGET_CBO */
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	inl	%dx, %eax
+	andl	$0x38, %eax		/* keep bits 5:3 */
+	shrl	$3, %eax		/* node id */
+	movd	%eax, %xmm1
+	movl	%eax, %ebx
+	movb	$3, %cl
+	movb	$7, %ch
+1:
+	shll	%cl, %eax
+	orl	%eax, %ebx
+	decb	%ch
+	jnz	1b
+
+	movl	$CSR_LEGACY_IO_TARGET_LIST_CBO, %eax	/* 1:15.5:0xe0 IOPORT_TARGET_LIST_CBO */
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	movl	%ebx, %eax
+	outl	%eax, %dx
+
+	movl	$CSR_LEGACY_MMIO_TARGET_LIST_CBO, %eax	/* 1:15.5:0xe8 MMIO_TARGET_LIST_CBO */
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	movl	%ebx, %eax
+	outl	%eax, %dx
+
+	/* Store CPU family/stepping in xmm1[27:8] */
+	movl	$1, %eax
+	cpuid
+	andl	$0xfffff, %eax
+	shll	$8, %eax
+	movd	%xmm1, %ebx
+	orl	%eax, %ebx
+	movd	%ebx, %xmm1
+
+	/* Decode 0xfc000000..0xffffffff, including CAR, as MMIO
+	 * (1:15.5:0x58/0x5c = MMIO_RULE_3 base/limit). */
+	movl	$(CSR_LEGACY_MMIO_RULE3_CBO + 4), %eax
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	xorl	%eax, %eax
+	outl	%eax, %dx
+
+	movl	$CSR_LEGACY_MMIO_RULE3_CBO, %eax
+	movw	$0xcf8, %dx
+	outl	%eax, %dx
+	movw	$0xcfc, %dx
+	movl	$0xff00007f, %eax
+	outl	%eax, %dx
+
+	CALL_MMX4 enable_access_csr
+
+	RET_ESI_MMX3
+
+/**********************************************************************************************/
+
+.global mid_uncore_init
+mid_uncore_init:
+	movl	$0x1a0, %ecx
+	rdmsr
+	/* If limit CPU ID is enabled (because of soft reset), disable it */
+	btrl	$22, %eax
+	jnc	.Lstartup_cpuid_unlimited
+	wrmsr
+.Lstartup_cpuid_unlimited:
+	/* Set local APIC base address */
+	movl	$MSR_XAPIC_BASE, %ecx
+	rdmsr
+	andl	$0x00000fff, %eax
+	orl	$LOCAL_APIC_BASE, %eax
+	andl	$~0xf, %edx
+	wrmsr
+	RET_ESI_MMX3
+
+/**********************************************************************************************/
+
+.macro pnui_vcu_wait
+	movl	$VCODE_API_DELAY_COUNT, %ecx
+.Lvcu_poll\@:
+	movl	CSR_VCU_MAILBOX_INTERFACE(%ebp), %eax
+	cmpl	$0xffffffff, %eax
+	je	.Lvcu_failure
+	testl	$0x80000000, %eax
+	jz	.Lvcu_idle\@
+	pause
+	decl	%ecx
+	jnz	.Lvcu_poll\@
+	jmp	.Lvcu_failure
+.Lvcu_idle\@:
+.endm
+
+/**********************************************************************************************/
+
+.global pre_nem_uncore_init
+pre_nem_uncore_init:
+	/* Cold boot has no request for 16 KiB ECC DCU mode or enabling the
+	 * debug interface. Do not access MSR 31 solely because PLATFORM_INFO
+	 * advertises its capability. Sticky policy replay and the PCU A4
+	 * core/ring command guarded by completed cold-reset state are not replayed
+	 * here; warm entry changes only the bus routing.
+	 */
+	/* VCU real-hardware flag is the low byte only. Simulation has no
+	 * mailbox contract. Each wait, including the initial idle wait, is
+	 * bounded independently. A VCU failure is diagnostic, as in the stock
+	 * cold-boot path; it must not introduce a new unconditional boot stop.
+	 */
+	movl	$0x300, %ecx
+	rdmsr
+	andl	$0xff00, %eax
+	shll	$12, %eax
+	orl	$GRANTLEY_ECAM_BASE, %eax
+	movl	%eax, %ebp
+	cmpb	$0, CSR_EMULATION_FLAG_UBOX(%ebp)
+	jne	.Lpnui_exit
+	pnui_vcu_wait
+	/* VCU API: open sequence (IOT_LLC_SETUP) */
+	movl	$0x1000a, CSR_VCU_MAILBOX_DATA(%ebp)
+	movl	$0x80000002, CSR_VCU_MAILBOX_INTERFACE(%ebp)
+	pnui_vcu_wait
+	/* VCU API: set parameter (index = 0), required even if don't care */
+	movl	$0, CSR_VCU_MAILBOX_DATA(%ebp)
+	movl	$0x80000006, CSR_VCU_MAILBOX_INTERFACE(%ebp)
+	pnui_vcu_wait
+	/* VCU API: IOT_LLC_SETUP (index = 1) */
+	movl	$0x8001100f, CSR_VCU_MAILBOX_INTERFACE(%ebp)
+	pnui_vcu_wait
+	/* VCU API: close sequence (IOT_LLC_SETUP) */
+	movl	$0x1000a, CSR_VCU_MAILBOX_DATA(%ebp)
+	movl	$0x80000003, CSR_VCU_MAILBOX_INTERFACE(%ebp)
+	pnui_vcu_wait
+	jmp	.Lpnui_exit
+
+.Lvcu_failure:
+	post_code(0xcb)
+.Lpnui_exit:
+	RET_ESI_MMX3
+
+/**********************************************************************************************/
 
 .global processor_workaround
 processor_workaround:
@@ -23,6 +195,8 @@ processor_workaround:
 .Ldone_hsx_wa:
 	popal
 	ret
+
+/**********************************************************************************************/
 
 .global qpi_pass_in_pll_ratio
 qpi_pass_in_pll_ratio:
@@ -60,6 +234,8 @@ qpi_pass_in_pll_ratio:
 
 	popal
 	ret
+
+/**********************************************************************************************/
 
 .global setup_processor_checkin_data
 setup_processor_checkin_data:
@@ -106,6 +282,8 @@ setup_processor_checkin_data:
 	popal
 	ret
 
+/**********************************************************************************************/
+
 .global post_nem_uncore_init
 post_nem_uncore_init:
 	pushal
@@ -137,12 +315,16 @@ i_am_sbsp:
 	popal
 	ret
 
+/**********************************************************************************************/
+
 .global get_local_socket_id
 get_local_socket_id:
 	/* Get socket ID from xmm2[31:24] */
 	movd	%xmm2, %ecx
 	shrl	$24, %ecx
 	ret
+
+/**********************************************************************************************/
 
 .global read_cpu_csr
 read_cpu_csr:
@@ -153,6 +335,8 @@ read_cpu_csr:
 	movl	(%esi), %eax
 	popl	%esi
 	ret
+
+/**********************************************************************************************/
 
 .global write_cpu_csr
 write_cpu_csr:
@@ -165,6 +349,8 @@ write_cpu_csr:
 	popl	%esi
 	popl	%eax
 	ret
+
+/**********************************************************************************************/
 
 .global get_bus_num
 get_bus_num:
@@ -205,6 +391,8 @@ is_socket4_7:
 	popl	%ecx
 	popl	%ebx
 	ret
+
+/**********************************************************************************************/
 
 .global get_mmcfg_base
 get_mmcfg_base:

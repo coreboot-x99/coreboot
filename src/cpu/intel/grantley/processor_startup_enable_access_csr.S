@@ -1,5 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+#include <cpu/intel/grantley/grantley_routing.h>
+#include <cpu/x86/post_code.h>
+
+#include "early_startup.inc"
+
+.code32
+.section .text
+
 .macro READ_PCI_DWORD_LEGACY
 	movw	$0xcf8, %dx
 	outl	%eax, %dx
@@ -31,7 +39,8 @@
 	orb	%bh, %bl
 .endm
 
-.macro enable_access_csr
+.global enable_access_csr
+enable_access_csr:
 	/* Read sticky scratch pad register for MMCFG/bus number config info */
 	mov $SSR_LEGACY_BOOT_CONFIG_INFO_CSR, %eax
 	READ_PCI_DWORD_LEGACY
@@ -572,4 +581,4 @@
 	hlt
 	jmp	.Lcsr_access_deadloop
 .Lcsr_access_enabled:
-.endm
+	RET_ESI_MMX4
