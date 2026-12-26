@@ -15,6 +15,7 @@ bootblock-y += platform.c
 romstage-y += platform.c
 ramstage-y += platform.c
 romstage-y += romstage.c
+romstage-y += ddio.c
 romstage-y += memmap.c
 romstage-y += iio.c
 romstage-y += iio_phy.c

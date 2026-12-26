@@ -19,6 +19,7 @@
 #include <southbridge/intel/lynxpoint/pch.h>
 #include <static.h>
 #include "chip.h"
+#include "ddio.h"
 #include "iio.h"
 #include "platform.h"
 #include "memmap.h"
@@ -39,8 +40,20 @@ void mainboard_romstage_entry(void)
 	uint32_t host = pci_s_read_config32(PCI_DEV(0, 0, 0), PCI_VENDOR_ID);
 	uint32_t pch = pci_s_read_config32(PCI_DEV(0, 0x1f, 0), PCI_VENDOR_ID);
 
+	u32 ddio_initial = 0;
+	if (CONFIG(GRANTLEY_SINGLE_SOCKET_HEDT))
+		ddio_initial = grantley_ddio_probe(signature, pch);
+
 	/* Initialize PCH BARs, GPIOs and un-halt timers */
 	early_pch_init();
+	if (CONFIG(GRANTLEY_SINGLE_SOCKET_HEDT))
+		grantley_ddio_configure(signature, pch, ddio_initial);
+
+	/* EHCI setup temporarily enables bus mastering. */
+	if ((pch >> 16) >= 0x8d40 && (pch >> 16) <= 0x8d5f &&
+	    pci_s_read_config32(PCH_LPC_DEV, PCI_VENDOR_ID) == pch &&
+	    grantley_pch_is_supported(pch & 0xffff, pch >> 16))
+		early_usb_init_wellsburg();
 
 	printk(BIOS_INFO, "Grantley diagnostic: CPUID %08x, host %08x, LPC %08x\n",
 	       signature, host, pch);
@@ -163,6 +176,8 @@ void mainboard_romstage_entry(void)
 
 		/* Persist the validated physical reservations before leaving CAR. */
 		cbmem_initialize_empty();
+		if (CONFIG(GRANTLEY_SINGLE_SOCKET_HEDT))
+			grantley_ddio_report(signature);
 		if (CONFIG(CACHE_MRC_SETTINGS))
 			grantley_training_cache_save(&uncore_state);
 		grantley_memmap_save();

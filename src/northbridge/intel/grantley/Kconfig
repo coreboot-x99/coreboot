@@ -119,6 +119,19 @@ config GRANTLEY_ME_UMA
 	  This is experimental: leave it disabled unless the ME region on
 	  the board is known to come up in normal operation.
 
+# The early IIO path only covers socket zero. Do not infer topology from the PCH.
+config GRANTLEY_SINGLE_SOCKET_HEDT
+	def_bool HAVE_INTEL_UNCORE_BIN && GRANTLEY_PLATFORM_TYPE = 0x13 && MAX_SOCKET = 1
+
+config GRANTLEY_DDIO
+	bool "Enable Intel Data Direct I/O (DDIO)"
+	depends on GRANTLEY_SINGLE_SOCKET_HEDT
+	default n
+	help
+	  Allow inbound I/O writes to allocate in the last-level cache.
+	  By default request non-allocating writes. Leave the hardware
+	  policy unchanged if DMA may already be active.
+
 config DCACHE_BSP_STACK_SIZE
 	hex
 	default 0x10000
